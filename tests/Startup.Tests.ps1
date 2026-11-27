@@ -13,7 +13,7 @@ $copy=Join-Path $folder 'PLAYSIN BOOST 3.0.bat'
 function Literal($Value) { return "'" + $Value.Replace("'","''") + "'" }
 $prefix='$env:P3_NOMAIN=''1'';$env:P3_SELF='+ (Literal $copy) + ';$env:SystemDrive='+ (Literal $work) + ';$env:ProgramData='+ (Literal $work) + ';$env:TEMP='+ (Literal $folder) + ';$env:TMP='+ (Literal $folder) + ';$env:TMPDIR='+ (Literal $folder) + ';'
 $expectedVersion=[string](Get-Content -LiteralPath (Join-Path $repo 'BOOST-PACKAGE.json') -Raw | ConvertFrom-Json).Version
-$probe=$prefix+$launchCommand+'; if ($P3Version -ne '+(Literal $expectedVersion)+' -or -not (Get-Command Main -ErrorAction SilentlyContinue)) { exit 9 }; $banner=Show-Banner 6>&1 | Out-String; if ($banner -notmatch [regex]::Escape(''обновлённая сборка ''+$P3Version)) { exit 10 }; Write-Output ''STARTUP_LOADED'''
+$probe=$prefix+$launchCommand+'; if ($P3Version -ne '+(Literal $expectedVersion)+' -or -not (Get-Command Main -ErrorAction SilentlyContinue)) { exit 9 }; function Clear-Host {}; $banner=Show-Banner 6>&1 | Out-String; if ($banner -notmatch [regex]::Escape(''обновлённая сборка ''+$P3Version)) { exit 10 }; Write-Output ''STARTUP_LOADED'''
 $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
 $output=@(& $exe -NoProfile -NonInteractive -EncodedCommand $encoded 2>&1)
 if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch 'STARTUP_LOADED') { throw ('Unmodified BAT failed to load: '+($output -join "`n")) }

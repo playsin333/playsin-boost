@@ -4,6 +4,8 @@ $path = Join-Path $root 'PLAYSIN BOOST 3.0.bat'
 $work = Join-Path ([IO.Path]::GetTempPath()) ('boost-test-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($work)
 $script:Checks = 0
+# The CI process has redirected output and no console screen buffer.
+function Clear-Host {}
 function Assert($Condition, [string]$Message) {
     if (-not $Condition) { throw ('FAIL: ' + $Message) }
     $script:Checks++
@@ -18,7 +20,7 @@ function Parse-Text([string]$Text) {
 function Import-Functions([string]$Text) {
     $ast = Parse-Text $Text
     foreach ($fn in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
-        . ([scriptblock]::Create(($fn.Extent.Text -replace '^function\s+', 'function global:')))
+        . ([scriptblock]::Create(($fn.Extent.Text -replace '^function\s+', 'function script:')))
     }
 }
 $oldNoMain = $env:P3_NOMAIN; $oldSelf = $env:P3_SELF; $oldDrive = $env:SystemDrive; $oldProgramData = $env:ProgramData
