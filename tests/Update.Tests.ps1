@@ -12,7 +12,7 @@ try {
     Check ($errors.Count -eq 0) 'BAT syntax'
     $env:P3_NOMAIN='1';$env:P3_SELF=$path;$env:SystemDrive=$work;$env:ProgramData=$work
     . ([scriptblock]::Create($text))
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     function Fixture([string]$Mode) {
         $zipPath=Join-Path $work ($Mode+'.zip')
         $entries=@{'BOOST-PACKAGE.json'='{ "Schema":1, "Product":"PLAYSIN BOOST", "Version":"9.9.9" }';'PLAYSIN BOOST 3.0.bat'="<# :`n@echo off`n#>`n`$P3Version = '9.9.9'`n";'README.md'='test package'}
