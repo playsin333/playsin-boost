@@ -614,7 +614,7 @@ function Test-Power($Sys, [bool]$Admin) {
         @('useplatformclock', 'Принудительный HPET (useplatformclock)', '.', 'Bad', 'HPET медленнее обычного таймера процессора: чаще ниже FPS и выше задержка.'),
         @('useplatformtick', 'Платформенный таймер (useplatformtick)', '^(Yes|Да)', 'Placebo', 'На современных процессорах разницы нет.'),
         @('tscsyncpolicy', 'Синхронизация TSC (tscsyncpolicy)', '.', 'Placebo', 'Windows сама выбирает правильную синхронизацию, ручная настройка ничего не даёт.'),
-        @('hypervisorlaunchtype', 'Гипервизор выкл', '^(Off|Выкл)', 'Mixed', 'Даёт несколько процентов FPS, но выключает изоляцию ядра (VBS), WSL и песочницу.'),
+        @('hypervisorlaunchtype', 'Гипервизор выкл', '^(Off|Выкл)', 'Mixed', 'Гипервизор отключён. Возможны ограничения VBS, WSL 2 и Песочницы Windows.'),
         @('x2apicpolicy', 'x2APIC (x2apicpolicy)', '.', 'Placebo', 'На игры не влияет.'),
         @('nx', 'Защита DEP выкл', '^AlwaysOff', 'Danger', 'Выключена защита памяти от запуска кода. Через это вирусам гораздо проще захватить систему.')
     )
@@ -827,7 +827,7 @@ function Test-Security($Sys, [bool]$Admin) {
     Test-RegGroup Tweak Danger 'Контроль учётных записей (UAC) выкл' @('HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableLUA|1') `
         'Любая программа сразу получает права администратора, без вопроса. Вирусу больше ничего не мешает.'
     Test-RegGroup Tweak Mixed 'VBS выкл через реестр' @('HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard|EnableVirtualizationBasedSecurity|1') `
-        'Даёт несколько процентов FPS, но снимает изоляцию ядра, одну из защит от вирусов.'
+        'Настройка отключает защиту на основе виртуализации. Эффект в игре требует замера.'
     Test-RegGroup Tweak Danger 'Защита Spectre и Meltdown изменена' @(
         "$MEM|FeatureSettingsOverride|",
         "$MEM|FeatureSettingsOverrideMask|"

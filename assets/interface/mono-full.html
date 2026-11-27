@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>PLAYSIN BOOST — Моно</title>
+<style>
+*{box-sizing:border-box} :root{color-scheme:dark;--bg:#0c0c0d;--side:#101011;--fg:#f2f2ee;--mute:#aaa9a5;--line:#303031;--surface:#171718;--mono:"IBM Plex Mono",Consolas,monospace}body{margin:0;font:15px/1.5 Inter,"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--fg)}button,a,select,input{font:inherit;color:inherit}button,select,a{cursor:pointer}button,a{text-decoration:none}button{background:none;border:0}a:hover,button:hover:not(:disabled){color:white}button:disabled{opacity:.4;cursor:default}a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid white;outline-offset:3px}select,input[type=number],input[type=text],input[type=search]{background:#181819;border:1px solid #414142;border-radius:5px;padding:9px 12px;max-width:100%}input[type=checkbox],input[type=radio]{accent-color:#ededeb;width:18px;height:18px;flex:none}h1,h2,h3,p{margin:0}h1{font-size:clamp(38px,4.7vw,68px);line-height:1.02;letter-spacing:-.065em;font-weight:560}h2{font-size:22px;letter-spacing:-.04em;font-weight:560}h3{font-size:16px;font-weight:550}small,.sub{color:var(--mute);font-size:13px;line-height:1.55}.mono,.over,.version,.metric small,.meta{font-family:var(--mono)}.over,.version,.meta{font-size:11px;letter-spacing:.08em;color:var(--mute)}
+.shell{max-width:1700px;margin:auto;display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100vh}.side{background:var(--side);border-right:1px solid var(--line);padding:28px 17px;display:flex;flex-direction:column;gap:40px}.wordmark{display:flex;align-items:center;gap:5px;font-size:23px;font-weight:730;letter-spacing:-1.8px;padding:0 8px}.wordmark em{font-weight:390;font-style:normal;color:#c1c1be}.mark{width:21px;height:16px;transform:skew(-22deg);background:repeating-linear-gradient(90deg,#eee 0 5px,transparent 5px 8px);margin-right:3px}.navgroup{display:grid;gap:4px;margin-bottom:22px}.navgroup small{padding:0 11px 6px;color:#92928e;font:11px var(--mono)}.navgroup a{color:#b7b7b5;display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:5px;font-size:14px}.navgroup a:hover,.navgroup a.active{color:white}.icon{display:inline-block;width:20px;height:20px;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}.navgroup a .icon{color:#aaa9a7}.navgroup a:is(.active,:hover,:focus-visible) .icon{color:var(--fg)}.stage{max-width:1280px;margin:auto;padding:clamp(24px,3.6vw,56px) clamp(18px,4vw,70px) 28px}.headline{display:flex;justify-content:space-between;align-items:center;gap:24px;border-bottom:1px solid var(--line);padding-bottom:27px;margin-bottom:23px}.headline .sub{margin-top:12px;max-width:640px}.section{margin-top:27px}.section>h2{margin-bottom:12px}.row,.linkrow,.choice{display:flex;align-items:center;justify-content:space-between;width:100%;gap:18px;border-bottom:1px solid var(--line);padding:15px 0;text-align:left}.row .sub,.choice .sub,.linkrow .sub{display:block;margin-top:3px}.linkrow{color:var(--fg)}.linkrow .tail{font:20px/1 var(--mono);color:#a3a39f}.choice{justify-content:flex-start;cursor:pointer}.choice>span{flex:1}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:24px}.btn,.solid{display:inline-flex;align-items:center;justify-content:center;background:#181819;border:1px solid #3c3c3c;border-radius:5px;padding:9px 15px;font-size:14px;font-weight:550}.solid{background:#efefec;color:#121213;border-color:#efefec}.solid:hover:not(:disabled){background:white;color:black}.blank{border:none;background:transparent;color:var(--mute)}.stats{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line);padding:10px 0 23px;gap:20px}.metric small{display:block;color:var(--mute);font-size:11px;margin-bottom:5px}.metric strong{font-size:clamp(18px,2.4vw,34px);font-weight:490;line-height:1.15;letter-spacing:-.045em}.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.tabs button{padding:6px 11px;border-radius:4px;border:1px solid var(--line);font-size:13px;color:var(--mute)}.tabs button[aria-pressed=true]{color:#171717;background:#e9e9e6;border-color:#e9e9e6}.tag{font:12px var(--mono);color:#c0c0bb;white-space:nowrap}.two{display:grid;grid-template-columns:1fr 1fr;gap:clamp(22px,4vw,60px)}.two>section{min-width:0}.big{font:480 clamp(54px,8vw,104px)/1 var(--mono);letter-spacing:-.1em}.big small{font-size:16px;letter-spacing:0}.state{font:13px var(--mono);color:#d1d1cd}.num{width:5.6em;text-align:right}.stage select{max-width:min(100%,320px)}.field{display:flex;align-items:center;gap:9px}.log{margin:15px 0;padding:15px 18px;border-left:2px solid #888;background:#141415;font:13px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}.article{max-width:790px}.article p{margin:9px 0;color:#c8c8c5}.article h2{margin:25px 0 8px}.article ol{padding-left:22px}.article li{margin:8px 0;color:#ccc}.empty{padding:20px 0;color:var(--mute)}.widepick{width:100%}.navgroup a[aria-current=page]{color:white}
+@media(max-width:850px){.shell{grid-template-columns:168px minmax(0,1fr)}.side{padding:22px 9px}.two{grid-template-columns:1fr;gap:5px}.stats{gap:12px}.headline{gap:12px}}
+@media(max-width:620px){.shell{display:block}.side{padding:13px 16px;border-right:0;border-bottom:1px solid var(--line);display:flex;flex-direction:row;align-items:center;justify-content:space-between}.side nav{display:none}.stage{padding-top:24px}.headline{align-items:flex-start;flex-wrap:wrap}.row{flex-wrap:wrap}.stats{grid-template-columns:1fr 1fr}.tag{white-space:normal}.headline h1{overflow-wrap:anywhere}.metric strong{font-size:22px}.row select{width:100%}.choice input{margin:0}.wordmark{font-size:20px}.article{overflow-wrap:anywhere}}
+@media print{.shell{min-height:0}.side{display:flex}}
+.solid:hover{background:white;color:#121213}.pickfile{cursor:pointer;position:relative;overflow:hidden}.pickfile input{cursor:pointer;position:absolute;inset:0;width:100%;height:100%;opacity:0}.pickfile:focus-within{outline:2px solid white;outline-offset:3px}.choice:has(input:disabled){cursor:default}.choice:has(input:disabled)>span{color:#a7a7a3}.stage :is(.btn,.solid){min-height:38px}.stage .two .linkrow{min-height:69px}.choice h3{line-height:1.3}.choice input{margin-left:0}.navgroup a:hover{text-decoration:none}.article p{max-width:740px}.stage .two a,.stage .two .row{align-items:flex-start}.stage .two a .tail{margin-top:5px}
+@media(max-width:620px){.row>div{min-width:0}.stage .row,.stage .choice,.stage .linkrow{gap:12px}.stats .metric{min-width:0}.metric strong{overflow-wrap:anywhere}}
+@page{margin:0}html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+
+.stage{width:100%;min-width:0;margin:0 auto;align-self:start;padding-top:clamp(38px,5.8vw,80px)}
+.brand .build{display:block;padding:6px 8px 0;color:var(--mute);font:11px/1.4 var(--mono)}
+.mobile-menu{display:none}.tail{display:inline-flex;align-items:center;gap:10px}.tail .icon,.back .icon,.btn .icon{width:16px;height:16px}.btn .icon{margin-left:5px}.stage a.back{display:inline-flex;align-items:center;gap:6px}
+.stage .headline{padding-bottom:24px;margin-bottom:13px}
+.stage .headline .sub{margin-top:10px}.back{display:inline-block;color:var(--mute);font-size:13px;margin-bottom:17px}
+.frame-controls{display:grid;gap:8px;justify-items:end}.frame-controls .tabs{margin:0;gap:4px}
+.frame-controls .tabs button{padding:3px 8px;font-size:12px}.frame-controls .field{justify-content:flex-end}
+.game-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:24px}
+.game-actions [data-do=resetgame]{background:none;border:0;padding:6px 2px;font-weight:400}
+.game-actions .sub:empty{display:none}
+@media(max-width:620px){
+ .stage{padding-top:30px}.side{gap:10px}.brand .build{padding:3px 8px 0;font-size:10px}
+ .side{display:grid;grid-template-columns:1fr auto;gap:0;align-items:center}.mobile-menu{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 11px;min-height:44px;border:1px solid var(--line);border-radius:5px}.mobile-menu .icon{width:17px;height:17px}.side nav{grid-column:1 / -1}.side:has(.mobile-menu[aria-expanded=true]) nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--line);margin-top:12px;padding-top:14px;gap:10px}.navgroup{align-content:start;margin:0}.navgroup a{min-height:44px;padding:7px 6px;gap:8px}.navgroup small{padding-left:6px}.frame-controls{justify-items:start}
+ .frame-controls .field{justify-content:flex-start}.frame-controls .field #frametime{order:1}
+ .row:has(.frame-controls){flex-direction:column;align-items:flex-start}
+}
+@media(max-width:359px){.side:has(.mobile-menu[aria-expanded=true]) nav{grid-template-columns:1fr}}
+@media print{.mobile-menu{display:none}}
+.navgroup a { position: relative; }
+.navgroup a.active::before {
+    content: ""; position: absolute; inset-inline-start: 0; top: 50%;
+    width: 2px; height: 12px; transform: translateY(-50%); background: currentColor;
+}
+.navgroup a, .wordmark, .mobile-menu, .linkrow, .choice, .tabs, .actions button {
+    user-select: none;
+}
+.navgroup a:is(:hover,.active,:focus-visible), .linkrow:is(:hover,:focus-visible), .choice:hover {
+    background: transparent;
+}
+.linkrow:is(:hover,:focus-visible) :is(.tail,svg) { color: #fff; }
+.linkrow:is(:hover,:focus-visible) :is(h3,strong), .choice:hover:not(:has(input:disabled)) h3 { color: #fff; }
+.navgroup a:focus-visible, .linkrow:focus-visible { outline: none; }
+.navgroup a:focus-visible, .linkrow:focus-visible :is(h3,strong) {
+    text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .linkrow .tail, .linkrow > svg { transition: transform 120ms ease-out, color 120ms ease-out; }
+    .linkrow:hover .tail, .linkrow:hover > svg { transform: translateX(2px); }
+}
+::selection { background: #424242; color: white; }
+</style></head><body>
+<div class="shell">
+ <aside class="side">
+  <div class="brand"><a class="wordmark" href="#home"><i class="mark"></i>playsin<em>boost</em></a><small class="build">Деморежим · 3.0.18</small></div>
+  <button class="mobile-menu" id="menu-toggle" type="button" aria-expanded="false" aria-controls="main-nav">Меню</button>
+  <nav id="main-nav" aria-label="Разделы BOOST"></nav>
+ </aside>
+ <main class="stage" tabindex="-1"></main>
+</div>
+<script id="source" type="application/json">{"blocks": [["system", "Планировщик и системные параметры", "Приоритеты Windows/игр, быстрый запуск Windows и Power Throttling. Память, оформление, NTFS и таймер выбираются отдельно."], ["interface", "Меню и задержка автозапуска", "Мгновенные меню, снятие задержек запуска программ."], ["appearance", "Оформление по профилю CPU/RAM", "Упрощение визуальных эффектов при выбранной адаптации CPU/RAM. Сглаживание и эскизы сохраняются."], ["grouping", "Группировка служб svchost", "Порог разделения служб по объёму RAM. Меньше процессов не означает рост FPS."], ["browser-memory", "Экономия памяти браузеров", "Сон вкладок Edge, политика экономии памяти Chrome; применяется по профилю CPU/RAM."], ["memory", "Память и файл подкачки", "Сжатие памяти по выбору; обычные наборы сохраняют Windows. Подкачка по выбору системы. Оформление и NTFS отдельно."], ["storage", "Параметры NTFS", "Отключение отметок доступа и новых коротких имён 8.3. Отдельное действие с откатом значений."], ["global-timer", "Глобальный запрос таймера Windows 11", "GlobalTimerResolutionRequests=1. Эксперимент отдельно от таймеров BCD, без гарантии эффекта."], ["keyboard", "Клавиатура и залипание клавиш", "Быстрый повтор; отключение вызовов залипания, фильтрации и озвучивания клавиш."], ["security", "Дополнительные параметры защиты", "VBS, Spectre и пауза обновлений — только по ответам. Может менять загрузчик."], ["power", "Питание и USB", "Адаптивная копия исходной схемы либо исходный режим 3.0 по ответу. Только режим 3.0 меняет USB/гибернацию; возможны нагрев и шум."], ["network", "Проводная сеть", "Параметры проводного драйвера, TCP и энергосбережение. MSI по явному выбору. Wi-Fi не меняется. Нужна перезагрузка."], ["privacy", "Реклама, советы и фон Windows", "Политики телеметрии, рекламы, поиска, виджетов, Copilot и Recall; фон браузеров и приложений — отдельный блок."], ["startup", "Автозагрузка и фон приложений", "Явный выбор записей автозагрузки; фон Windows-приложений и Edge ограничивается отдельным ответом. Возврат через откат."], ["tasks", "Задачи телеметрии", "Отключение известных задач Windows и Office с сохранением списка для возврата."], ["services", "Службы", "Отключение служебного фона и явно ненужных функций по ответам. Сеть и звук остаются."], ["defender", "Defender и перезагрузки обновлений", "Средняя нагрузка плановой проверки, исключения только по выбору; политика перезапуска обновлений."], ["video", "Игровые параметры Windows и GPU", "Game Mode, HAGS по возможностям драйвера, оконные игры и выбор GPU. MSI — отдельный эксперимент. Запись клипов — по ответу."], ["game-profiles", "Профили выбранных игр Windows", "Выбор EXE, необязательный высокий приоритет и предпочтение GPU. Параметры графики внутри игр не меняются."], ["nvidia", "Профиль NVIDIA", "Глобальные параметры драйвера: питание, задержка, фильтрация и кэш. Влияет на все игры."], ["amd", "Профиль AMD Adrenalin", "Anti-Lag, Chill, Boost, Enhanced Sync и качество фильтрации. Только найденные ключи драйвера."], ["apps", "Приложения и классический интерфейс", "Удаление выбранных Appx, OneDrive, классические программы и меню. Удаление не возвращается автоматически."], ["input", "Мышь и монитор", "Акселерация мыши и максимальная доступная частота основного монитора — по ответам."], ["timer", "Таймеры загрузчика", "Убирает принудительный useplatformclock; dynamic tick меняется по ответу. Проверка BitLocker, перезагрузка."], ["programs", "Необязательные программы", "Существующий установщик выбранных утилит. Установка не откатывается."], ["cleanup", "Очистка временных файлов", "TEMP и скачанные обновления. Удалённые файлы не возвращаются."]], "guides": [{"name": "HWiNFO", "purpose": "Температуры, частоты и ограничения", "url": "https://www.hwinfo.com/download/", "guide": "01-HWiNFO.txt", "text": "HWiNFO\nТемпературы, частоты и ограничения\n\nОфициальная страница: https://www.hwinfo.com/download/\n\nКОМУ ПРИГОДИТСЯ\nКогда игра тормозит, ПК шумит или хочется проверить поведение питания.\n\nШАГИ\n1. Скачай установщик либо portable с сайта разработчика. Открой режим Sensors-only.\n2. Найди CPU (Tctl/Tdie/Package), GPU Temperature, загрузку GPU, CPU Effective Clock и флаги Thermal Throttling/Power Limit. Названия зависят от платформы.\n3. Перед игрой сбрось Min/Max. Запусти привычную сцену на 5–10 минут; при необходимости включи запись датчиков в CSV.\n4. После игры сравни минимальные/средние частоты, температуры и флаги ограничений. Не делай вывод об упоре CPU по одной общей загрузке процессора.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nВысокая температура сама по себе не задаёт неисправность: сверяй пределы конкретного CPU/GPU. Просадки Effective Clock вместе с Thermal Throttling — основание проверить охлаждение.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nДля наблюдения настройки железа менять не нужно. Закрой программу; переносимая версия удаляется своей папкой. В этом гайде не меняй обороты вентиляторов и напряжения.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "CPU-Z", "purpose": "Модель CPU и режим памяти", "url": "https://www.cpuid.com/softwares/cpu-z.html", "guide": "02-CPU-Z.txt", "text": "CPU-Z\nМодель CPU и режим памяти\n\nОфициальная страница: https://www.cpuid.com/softwares/cpu-z.html\n\nКОМУ ПРИГОДИТСЯ\nКогда нужно понять состав системы и частоту RAM без предположений про XMP.\n\nШАГИ\n1. Открой вкладку CPU и запиши точную модель процессора.\n2. На Memory посмотри объём, DRAM Frequency и Channel. Для обычной DDR эффективная скорость примерно вдвое больше DRAM Frequency: 1066 МГц соответствует примерно DDR4-2133 MT/s.\n3. На SPD выбери каждый занятый слот и выпиши Part Number и таблицы JEDEC/XMP. SPD описывает возможности модуля, а не обязательно текущий режим.\n4. Сравни данные со спецификацией платы и процессора. Наличие XMP в SPD не означает, что его можно без проверки включить на любой конфигурации.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nСопоставляй текущую частоту на Memory с возможностями на SPD. Частота 2133 сама по себе не доказывает отключённый XMP и не объясняет каждую просадку FPS.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nГайд только для чтения. Не запускай стресс-тест ради проверки частоты; BIOS здесь не меняется. Закрой или удали утилиту обычным способом.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "GPU-Z", "purpose": "GPU, видеопамять и датчики", "url": "https://www.techpowerup.com/gpuz/", "guide": "03-GPU-Z.txt", "text": "GPU-Z\nGPU, видеопамять и датчики\n\nОфициальная страница: https://www.techpowerup.com/gpuz/\n\nКОМУ ПРИГОДИТСЯ\nКогда нужно проверить модель видеокарты, VRAM и ограничения под нагрузкой.\n\nШАГИ\n1. На Graphics Card проверь GPU, Memory Size и версию драйвера. На системах с несколькими GPU выбери нужный снизу.\n2. Открой Sensors: GPU Load, Memory Used, GPU Clock, температура. При необходимости включи Log to file.\n3. Запусти привычную игру, затем изучи датчики. На поддерживаемых NVIDIA посмотри PerfCap Reason; набор датчиков AMD отличается.\n4. Учитывай лимит FPS и V-Sync: при них неполная загрузка GPU может быть нормальной. Не обновляй BIOS видеокарты ради диагностики.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nБольшая занятость VRAM не всегда означает нехватку памяти: сравни характер статтеров и поведение игры при уменьшении текстур. Максимум загрузки GPU указывает на возможный графический предел, но не является полным диагнозом.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nНаблюдение не требует изменений драйвера. Закрой программу. Не используй функции работы с BIOS, если не решаешь отдельную согласованную задачу.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "CrystalDiskInfo", "purpose": "Состояние накопителей", "url": "https://crystalmark.info/en/software/crystaldiskinfo/", "guide": "04-CrystalDiskInfo.txt", "text": "CrystalDiskInfo\nСостояние накопителей\n\nОфициальная страница: https://crystalmark.info/en/software/crystaldiskinfo/\n\nКОМУ ПРИГОДИТСЯ\nКогда бывают зависания при загрузке, ошибки диска или нужно проверить SSD/HDD.\n\nШАГИ\n1. Скачай Standard Edition с официальной страницы. Выбери нужный накопитель.\n2. Посмотри состояние, температуру, модель и интерфейс. Для NVMe смотри Critical Warning, Available Spare, Percentage Used и ошибки целостности данных.\n3. Для SATA обрати внимание на переназначенные/ожидающие сектора и ошибки интерфейса; значения и их смысл зависят от производителя.\n4. При предупреждениях сначала сохрани важные файлы на другой носитель. Затем разберись с конкретными SMART-параметрами.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nОценка «Хорошо» не гарантирует отсутствие проблем. SMART не заменяет резервную копию; ошибки кабеля и износ памяти — разные причины.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nЧтение SMART ничего не оптимизирует. Не меняй AAM/APM и другие параметры накопителя по этому гайду. Закрой программу.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "Autoruns", "purpose": "Подробная автозагрузка Windows", "url": "https://learn.microsoft.com/en-us/sysinternals/downloads/autoruns", "guide": "05-Autoruns.txt", "text": "Autoruns\nПодробная автозагрузка Windows\n\nОфициальная страница: https://learn.microsoft.com/en-us/sysinternals/downloads/autoruns\n\nКОМУ ПРИГОДИТСЯ\nКогда списка автозагрузки в BOOST недостаточно.\n\nШАГИ\n1. Распакуй официальный архив Microsoft Sysinternals и запусти Autoruns64. Для просмотра системных записей может понадобиться администратор.\n2. Сохрани исходный снимок через File → Save. В Options включи проверку подписей; учти, что скрытие Microsoft не означает безопасность остальных записей.\n3. Начни со вкладки Logon. Посмотри Publisher, Image Path и назначение программы. Неподписанная запись не обязательно вредоносная.\n4. Отключай одну понятную запись снятием флажка, затем перезайди и проверь нужную функцию. Не удаляй записи и не отключай Drivers/Services массово. Не отправляй файлы в онлайн-сервисы без необходимости.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nСнимок помогает сравнить состояние, но сам файл .arn не является полным автоматическим восстановлением Windows. Сохрани список конкретно снятых отметок.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nДля возврата поставь флажок той же записи. Защитные, дисковые, сетевые, звуковые и OEM-компоненты не отключай, если не понимаешь их роль.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "Process Explorer", "purpose": "Кто использует CPU, память и диск", "url": "https://learn.microsoft.com/en-us/sysinternals/downloads/process-explorer", "guide": "06-Process-Explorer.txt", "text": "Process Explorer\nКто использует CPU, память и диск\n\nОфициальная страница: https://learn.microsoft.com/en-us/sysinternals/downloads/process-explorer\n\nКОМУ ПРИГОДИТСЯ\nКогда нужно найти конкретную фоновую нагрузку.\n\nШАГИ\n1. Запусти официальный Process Explorer. Посмотри дерево процессов и отсортируй по CPU.\n2. Через View → Select Columns добавь нужные показатели: Private Bytes, Working Set, I/O. Не путай выделенную частную память с физической RAM.\n3. Открой Properties подозрительного процесса: проверь путь, команду, цифровую подпись и график нагрузки.\n4. Наблюдай проблему в момент её появления. Не завершай системные процессы и не меняй приоритеты всех программ одновременно.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nКраткий всплеск не равен постоянной нагрузке. Большой Working Set не всегда означает утечку. При необходимости сопоставь наблюдение с Диспетчером задач.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nПросмотр не меняет настройки. Если вручную завершить процесс, несохранённые данные могут потеряться. Этот гайд не предлагает завершение процессов.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "CapFrameX", "purpose": "Сравнение FPS и времени кадра", "url": "https://www.capframex.com/download", "guide": "07-CapFrameX.txt", "text": "CapFrameX\nСравнение FPS и времени кадра\n\nОфициальная страница: https://www.capframex.com/download\n\nКОМУ ПРИГОДИТСЯ\nКогда хочется проверить результат настройки, а не полагаться на число процессов.\n\nШАГИ\n1. Установи программу с официальной страницы и ознакомься с доступными в текущей версии параметрами захвата. Выбери процесс игры и горячую клавишу записи.\n2. Зафиксируй разрешение, качество, лимит FPS, V-Sync/VRR, версию игры и драйвера. Оставь одинаковые фоновые программы.\n3. Прогрей игру и кэш. Запиши 60–120 секунд одной воспроизводимой сцены или встроенного бенчмарка. Сделай минимум три записи.\n4. Измени только одну настройку и повтори при тех же условиях. Сравни средний FPS, 1% low и график времени кадра, включая разброс между прогонами.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nВремя кадра не является полной задержкой ввода. Маленькая разница внутри разброса прогонов не подтверждает улучшение. Захват может не работать с некоторыми играми/античитами.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nЗахват не требует изменения Windows. Удали записи или программу обычным способом. Не включай лимиты/оверлеи только в одном из сравниваемых вариантов.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "OCCT", "purpose": "Проверка стабильности и охлаждения", "url": "https://www.ocbase.com/download", "guide": "08-OCCT.txt", "text": "OCCT\nПроверка стабильности и охлаждения\n\nОфициальная страница: https://www.ocbase.com/download\n\nКОМУ ПРИГОДИТСЯ\nПри сбоях, после отдельно выполненного изменения памяти/железа или для проверки охлаждения.\n\nШАГИ\n1. Сначала сохрани документы и закрой рабочие задачи. Убедись, что охлаждение работает.\n2. Выбери один компонент для проверки. Начни с короткого теста CPU на 5–10 минут с мониторингом датчиков; не запускай сразу все компоненты и Power test.\n3. Следи за ошибками, температурами и признаками нестабильности. При перегреве относительно спецификации устройства, артефактах, зависаниях или отключении ПК останови нагрузку.\n4. При ошибке верни последнее отдельно сделанное изменение и проверь снова. Не повышай напряжения и лимиты ради прохождения теста.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nПрохождение короткого теста не гарантирует полной стабильности. Ошибка требует диагностики; не доказывает автоматически неисправность одного конкретного компонента.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nОстанови тест и закрой OCCT. Сам тест не должен менять BIOS. Не запускай нагрузку, если компьютер уже перегревается или нестабилен в простое.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "MSI Afterburner / RTSS", "purpose": "Показатели поверх игры", "url": "https://www.msi.com/Landing/afterburner/graphics-cards", "guide": "09-MSI-Afterburner.txt", "text": "MSI Afterburner / RTSS\nПоказатели поверх игры\n\nОфициальная страница: https://www.msi.com/Landing/afterburner/graphics-cards\n\nКОМУ ПРИГОДИТСЯ\nДля удобного наблюдения FPS, загрузки GPU и температуры во время игры.\n\nШАГИ\n1. Скачай Afterburner только с официальной страницы MSI; RTSS обычно предлагается в установке отдельно.\n2. Открой Settings → Monitoring и выбери несколько нужных датчиков. Включи Show in On-Screen Display там, где доступно; задай удобную горячую клавишу оверлея.\n3. Оставь частоты, напряжение, Power Limit и управление вентиляторами без изменений. Не включай автоматическое применение разгона при старте.\n4. Проверь оверлей в игре. Если античит или игра с ним несовместимы, отключи оверлей; для сравнения до/после условия должны совпадать.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nБольшое число датчиков и слишком частый опрос сами создают нагрузку. Начни с FPS, времени кадра, температуры и загрузки GPU.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nОтключи оверлей или закрой RTSS/Afterburner. Если уже менял аппаратные параметры, верни их кнопкой Reset и убери автоприменение; этот гайд разгон не предлагает.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "NVIDIA Profile Inspector", "purpose": "Просмотр профилей NVIDIA", "url": "https://github.com/Orbmu2k/nvidiaProfileInspector/releases", "guide": "10-NVIDIA-Inspector.txt", "text": "NVIDIA Profile Inspector\nПросмотр профилей NVIDIA\n\nОфициальная страница: https://github.com/Orbmu2k/nvidiaProfileInspector/releases\n\nКОМУ ПРИГОДИТСЯ\nТолько для NVIDIA, если нужен отдельный разбор профиля драйвера.\n\nШАГИ\n1. В комплекте BOOST уже есть исходные файлы Inspector. Страница проекта нужна для самостоятельной проверки происхождения и обновлений. Не подменяй файлы используемого BOOST во время настройки.\n2. Перед ручными изменениями экспортируй нужный профиль и запиши изменяемые параметры. Выбери профиль конкретной игры, а не глобальный Base Profile.\n3. Не импортируй случайные .nip. Не меняй неизвестные ID и совместимость античита ради обещаний FPS.\n4. Меняй один понятный параметр и сравни игру в одинаковых условиях. Учитывай, что драйвер и версия Inspector могут менять набор поддерживаемых параметров.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nЭкспорт профиля не является резервной копией всех пользовательских данных. Поддержка настройки зависит от драйвера и игры; успешный импорт не доказывает пользу.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nВерни конкретное исходное значение или сохранённый совместимый профиль. Восстановление глобальных заводских параметров сбрасывает и другие пользовательские изменения — это отдельное решение.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "Process Lasso", "purpose": "Разбор приоритетов и ограничений процессов", "url": "https://bitsum.com/", "guide": "11-Process-Lasso.txt", "text": "Process Lasso\nРазбор приоритетов и ограничений процессов\n\nОфициальная страница: https://bitsum.com/\n\nКОМУ ПРИГОДИТСЯ\nТолько для конкретной проблемы с планированием, а не обязательная часть оптимизации.\n\nШАГИ\n1. Прочитай описание текущей версии и установи только если понимаешь задачу. Бесплатные и платные возможности различаются.\n2. Перед правилами сохрани/зафиксируй текущую конфигурацию. Сначала наблюдай CPU и процессы без создания постоянных ограничений.\n3. Если проверяешь приоритет или affinity, меняй одно правило для конкретного процесса. Не ставь Realtime и не ограничивай системные процессы.\n4. Сравни поведение игры со звуком, Discord и OBS. Учитывай одновременно действующие IFEO/профили BOOST: два инструмента могут управлять одним параметром.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nМеньше ядер или высокий приоритет не гарантируют ускорения. Автоматические правила могут продолжать работать после закрытия основного окна программы.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nУдали созданное правило, верни записанные значения и при необходимости останови фоновый Governor через интерфейс/удали программу. Одного закрытия окна может быть недостаточно.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}, {"name": "ISLC", "purpose": "Необязательный эксперимент со standby-памятью", "url": "https://www.wagnardsoft.com/", "guide": "12-ISLC.txt", "text": "ISLC\nНеобязательный эксперимент со standby-памятью\n\nОфициальная страница: https://www.wagnardsoft.com/\n\nКОМУ ПРИГОДИТСЯ\nТолько при подтверждённой проблеме, а не из-за большого объёма занятого кэша.\n\nШАГИ\n1. Найди Intelligent standby list cleaner на официальном сайте Wagnardsoft. Версию и совместимость проверь по описанию автора.\n2. Standby — повторно используемый кэш Windows. Его наличие само по себе нормально. Сначала проверь, существует ли проблема в игре без ISLC.\n3. Если всё же сравниваешь ISLC, зафиксируй текущие настройки и меняй только один фактор. Не включай одновременно очистку standby в игровом режиме BOOST.\n4. Не добавляй принудительный таймер в тот же эксперимент. Сопоставь несколько одинаковых прогонов игры и отключи ISLC, если пользы нет или появились статтеры.\n\nКАК ПОНЯТЬ РЕЗУЛЬТАТ\nОчищенный кэш не равен ускорению. Повторная загрузка данных может ухудшить время кадра. Программа и настройка таймера не обязательны.\n\nВОЗВРАТ И ОГРАНИЧЕНИЯ\nНажми Stop, отключи автозапуск/автоматический старт очистки и закрой ISLC. При отдельном эксперименте с таймером отключи и его, при необходимости перезагрузи ПК.\n\nЭто отдельная необязательная утилита. BOOST не запускает её по этому гайду и не требует её установки. Состав меню и лицензия зависят от версии; перед скачиванием проверь текущую страницу разработчика.\n"}]}</script>
+<script>
+'use strict';
+const source=JSON.parse(document.querySelector('#source').textContent);
+const {blocks,guides}=source;
+const pages={
+ home:'Главная',pc:'Мой ПК',presets:'Автонастройка',manual:'Ручная настройка',memory:'Память и диск',background:'Фон и приложения',graphics:'Игры и устройства',system:'Служебные параметры',plan:'План настройки',result:'Результат',library:'Мои игры',game:'Профиль игры',mode:'Игровой режим','mode-options':'Параметры режима',history:'История',rollback:'Откат',selfcheck:'Самопроверка',after:'Отчёт после входа',checker:'Tweak Check',guides:'Программы и гайды'
+};
+guides.forEach((g,i)=>pages['guide-'+i]=g.name);
+Object.assign(pages,{updates:'Обновление BOOST','tools-update':'Служебные скрипты',about:'Ссылки автора',exit:'Выход'});
+const groups=[
+ ['Рабочее место',[['home','Главная'],['pc','Мой ПК'],['presets','Настройка'],['library','Мои игры'],['mode','Игровой режим']]],
+ ['Обслуживание',[['history','История и откат'],['selfcheck','Диагностика'],['guides','Гайды'],['updates','Обновления'],['about','Об авторе']]]
+];
+const icons={
+ home:'<path d="m2.8 10.5 8-7a1.8 1.8 0 0 1 2.4 0l8 7M5 9v10.5a1 1 0 0 0 1 1h3.5v-6.8h5v6.8H18a1 1 0 0 0 1-1V9"/>',
+ pc:'<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M12 17v3.5M8 20.5h8"/>',
+ presets:'<path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
+ library:'<path d="M7.5 6.4h9c2.2 0 3.4 1.6 4 4.5l1 5.1c.6 3.3-1.7 4.6-3.8 2.5l-2.3-2.3H8.6l-2.3 2.3c-2.1 2.1-4.4.8-3.8-2.5l1-5.1c.6-2.9 1.8-4.5 4-4.5Z"/><path d="M5.7 11.2h4.4M7.9 9v4.4"/><circle cx="15.4" cy="12" r=".9" fill="currentColor" stroke="none"/><circle cx="18" cy="10" r=".9" fill="currentColor" stroke="none"/>',
+ mode:'<path d="m13.9 2.7-10 11.1h6.8l-.8 7.5 10.2-12h-7.2l1-6.6Z"/>',
+ history:'<path d="M3.2 10a8.8 8.8 0 1 1 1.4 7.3M3 4.5V10h5.5M12 7v5.3l3.5 2"/>',
+ selfcheck:'<path d="M2.3 12h4.3l2.8-7.3 4.7 14.6 3.2-9.1 1 1.8h3.4"/>',
+ guides:'<path d="M12 6c-2.7-2-5.6-2.5-9-1.7v14.4c3.4-.8 6.3-.3 9 1.5 2.7-1.8 5.6-2.3 9-1.5V4.3c-3.4-.8-6.3-.3-9 1.7Zm0 0v14.2"/>',
+ updates:'<path d="M12 3v11.5m-4.4-4.4 4.4 4.4 4.4-4.4M4 15v4a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-4"/>',
+ about:'<circle cx="12" cy="7.5" r="3.7"/><path d="M4.6 20c0-3.6 3.1-6.2 7.4-6.2s7.4 2.6 7.4 6.2"/>',
+ menu:'<path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/>',
+ close:'<path d="m5.5 5.5 13 13m0-13-13 13"/>',
+ next:'<path d="m9 5.5 6.5 6.5L9 18.5"/>',
+ back:'<path d="M20 12H4m6.5-6.5L4 12l6.5 6.5"/>',
+ external:'<path d="M6 18 18 6M7.5 6H18v10.5"/>'
+};
+function icon(name){
+ return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+icons[name]+'</svg>';
+}
+const sets={
+ Keep:['Сохранить привычную Windows','Меню Windows, реклама и фоновые предложения.',['interface','privacy']],
+ Light:['Облегчить фон','Автозагрузка, службы, задачи и память.',['interface','privacy','memory','startup','tasks','services','defender']],
+ Gaming:['Игры и стриминг','Графика Windows, питание и профили игр.',['interface','privacy','video','power','game-profiles']],
+ Max:['Расширенный максимум','Все доступные блоки для этого ПК.',['...']]
+};
+sets.Max[2]=blocks.map(b=>b[0]).filter(k=>k!=='amd');
+const categories={
+ manual:['Windows',['interface','appearance','system','keyboard','privacy']],
+ memory:['Память и диск',['memory','grouping','browser-memory','storage','cleanup']],
+ background:['Фон и приложения',['startup','tasks','services','apps','programs']],
+ graphics:['Игры и устройства',['video','game-profiles','nvidia','amd','input','network','power']],
+ system:['Служебные',['security','defender','global-timer','timer']]
+};
+const profiles=[
+ {name:'Counter-Strike 2',exe:'cs2.exe',gpu:2,fps:240},
+ {name:'Cyberpunk 2077',exe:'Cyberpunk2077.exe',gpu:2,fps:90},
+ {name:'Minecraft',exe:'javaw.exe',gpu:0,fps:0}
+];
+const gpuLabels=['По выбору Windows','Энергосбережение','Высокая производительность'];
+const baseline=profiles.map(p=>({...p}));
+const selected=new Set(sets.Gaming[2]);
+let preset='Gaming',active=0,mode=false,after=false,message='',checked=false,scanned=false,updated=false,toolsUpdated=false;
+let drafts=profiles.map(p=>({...p})),modePrefs={discord:false,steam:false,force:false,downloads:true,purge:false};
+let lastPlan=[...selected],history=[{label:'Игры и стриминг',count:5,time:'Сегодня, 12:40',rolled:false}];
+let current='';
+const $=s=>document.querySelector(s);
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const link=(id,label,primary=false)=>'<a class="'+(primary?'solid':'btn')+'" href="#'+id+'">'+esc(label)+'</a>';
+const btn=(id,label,primary=false,disabled=false)=>'<button type="button" data-do="'+id+'" class="'+(primary?'solid':'btn')+'"'+(disabled?' disabled':'')+'>'+esc(label)+'</button>';
+const actions=(...items)=>'<div class="actions">'+items.join('')+'</div>';
+const line=(title,desc,end='')=>'<div class="row"><div><h3>'+esc(title)+'</h3>'+(desc?'<p class="sub">'+esc(desc)+'</p>':'')+'</div>'+end+'</div>';
+const rowlink=(id,title,desc)=>'<a class="linkrow" href="#'+id+'"><div><h3>'+esc(title)+'</h3><p class="sub">'+esc(desc)+'</p></div><span class="tail">'+icon('next')+'</span></a>';
+const section=(title,html)=>'<section class="section"><h2>'+esc(title)+'</h2>'+html+'</section>';
+const stats=items=>'<div class="stats">'+items.map(([label,value])=>'<div class="metric"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('')+'</div>';
+const tag=t=>'<span class="tag">'+esc(t)+'</span>';
+const head=(title,desc='',right='')=>'<div class="headline"><div><h1>'+esc(title)+'</h1>'+(desc?'<p class="sub">'+esc(desc)+'</p>':'')+'</div>'+right+'</div>';
+const two=(a,b)=>'<div class="two">'+a+b+'</div>';
+const note=t=>'<div class="log">'+esc(t)+'</div>';
+const sw=(type,id,label,desc,on,off=false)=>'<label class="choice"><input type="checkbox" data-'+type+'="'+esc(id)+'"'+(on?' checked':'')+(off?' disabled':'')+'><span><h3>'+esc(label)+'</h3><span class="sub">'+esc(desc)+'</span></span></label>';
+const opt=(v,label,chosen)=>'<option value="'+esc(v)+'"'+(chosen?' selected':'')+'>'+esc(label)+'</option>';
+const displayFps=n=>+n?String(n)+' FPS':'Без лимита';
+function toolsNav(id){if(id.startsWith('guide-'))return 'guides';if(categories[id]||['plan','result'].includes(id))return 'presets';return ({game:'library','mode-options':'mode',rollback:'history',after:'selfcheck',checker:'selfcheck','tools-update':'updates',exit:'about'})[id]||id}
+function anchorExternal(url,txt){return '<a class="btn" href="'+esc(url)+'" target="_blank" rel="noreferrer">'+esc(txt)+icon('external')+'</a>'}
+function screen(id){
+ if(window.playsinDesktop){
+  const nativePage=window.playsinDesktop.screen(id);
+  if(nativePage!==undefined)return nativePage;
+ }
+ if(categories[id]){
+  const [title,ids]=categories[id];
+  const tabs='<div class="tabs">'+Object.entries(categories).map(([k,[title]])=>'<button data-go="'+k+'" aria-pressed="'+(id===k)+'">'+esc(title)+'</button>').join('')+'</div>';
+  return head('Выбор блоков','Отметь нужные изменения. Полный список попадёт в план перед применением.')+tabs+
+   section(title,ids.map(k=>{const [,label,desc]=blocks.find(b=>b[0]===k);return sw('block',k,label,k==='amd'?'На этом ПК установлен драйвер NVIDIA.':desc,selected.has(k),k==='amd')}).join(''))+
+   actions(link('plan','Посмотреть план · '+selected.size,true),link('presets','К наборам'));
+ }
+ if(id.startsWith('guide-')){
+  const ix=Number(id.slice(6)),g=guides[ix];
+  const article=g.text.split(/\r?\n/).slice(4).map(s=>s.trim()).filter(Boolean).map(s=>{
+   if(s===s.toUpperCase()&&/[А-ЯЁ]/.test(s))return '<h2>'+esc(s.charAt(0)+s.slice(1).toLowerCase())+'</h2>';
+   return '<p>'+esc(s)+'</p>';
+  }).join('');
+  return head(g.name,g.purpose)+'<article class="article">'+article+'</article>'+actions(anchorExternal(g.url,'Сайт программы'),link('guides','Все гайды'));
+ }
+ switch(id){
+ case 'home':
+  return head('Главная','Windows 11 · GeForce RTX 4070 · 32 ГБ')+
+   rowlink('library','Настроить одну игру','Видеокарта и лимит FPS.')+
+   rowlink('presets','Настроить Windows','Готовые наборы и ручной выбор.')+
+   two(section('Последняя настройка',rowlink('history',history[0].label,history[0].time+' · '+(history[0].rolled?'отменено':history[0].count+' блоков'))),
+       section('Игровой режим',rowlink('mode',mode?'Включён':'Выключен','Параметры режима')));
+ case 'pc':return head('Мой ПК','Конфигурация, по которой BOOST подбирает доступные блоки.')+stats([['Процессор','Ryzen 5 7600'],['Память','32 ГБ'],['Монитор','240 Гц']])+two(section('Оборудование',line('NVIDIA GeForce RTX 4070','Основной графический адаптер')+line('Дисплей','2560 × 1440 · 240 Гц')+line('Системный диск','NVMe SSD · 1 ТБ')),section('Система',line('Windows 11 Pro','64-разрядная операционная система')+line('Сеть','Ethernet · 1 Гбит/с')+line('План питания','Сбалансированный')))+actions(link('presets','Подобрать набор',true));
+ case 'presets':return head('С чего начнём?','Выбери набор. На следующем экране можно уточнить каждый блок.')+Object.entries(sets).map(([k,[name,desc,ids]])=>'<label class="choice"><input type="radio" name="preset" data-preset="'+k+'"'+(preset===k?' checked':'')+'><span><h3>'+esc(name)+'</h3><span class="sub">'+esc(desc)+'</span></span>'+tag(ids.length+' бл.')+'</label>').join('')+actions(link('plan','Посмотреть план',true),btn('manual','Выбрать вручную'));
+ case 'plan':return head('План настройки',preset&&sets[preset]?sets[preset][0]:'Собственный набор')+stats([['Выбрано блоков',String(selected.size)],['Устройство','Мой ПК'],['Режим','Просмотр']])+section('Изменения',selected.size?blocks.filter(b=>selected.has(b[0])).map(b=>line(b[1],b[2])).join(''):'<p class="empty">Пока пусто. Выбери хотя бы один блок.</p>')+actions(btn('apply','Применить в макете',true,!selected.size),link('manual','Изменить выбор'));
+ case 'result':return head('Настройка завершена','Запись доступна в истории демонстрационной сессии.')+stats([['Обработано блоков',String(lastPlan.length)],['Ошибки','0'],['Копия состояния','Сохранена']])+section('Что применено',lastPlan.map(k=>line(blocks.find(b=>b[0]===k)[1],'',tag('Готово'))).join(''))+actions(link('history','Открыть историю',true),link('selfcheck','Самопроверка'));
+ case 'library':return head('Мои игры','Выбери игру для настройки.')+profiles.map((p,i)=>'<a class="linkrow" href="#game" data-game="'+i+'"><div><h3>'+esc(p.name)+'</h3><p class="sub">'+esc(p.exe)+'</p></div>'+'<span class="tail">'+tag(displayFps(p.fps))+icon('next')+'</span>'+'</a>').join('')+actions('<label class="btn pickfile">Выбрать другой EXE<input type="file" id="exe" accept=".exe" aria-label="Выбрать другой EXE"></label>');
+ case 'game':{
+  const p=drafts[active];
+  const shortcuts=[0,60,144,240].map(n=>'<button data-fps="'+n+'" aria-pressed="'+(p.fps===n)+'">'+(n||'Без лимита')+'</button>').join('');
+  return '<a class="back" href="#library">'+icon('back')+'Мои игры</a>'+head(p.name,p.exe)+
+   line('Видеокарта','','<select id="gpu" aria-label="Видеокарта">'+gpuLabels.map((v,i)=>opt(i,v,i===+p.gpu)).join('')+'</select>')+
+   line('Лимит кадров','RTSS использует один профиль для файлов с именем '+p.exe+'.',
+    '<div class="frame-controls"><label class="field"><span id="frametime" class="sub"></span><input class="num" id="fps" type="number" min="0" max="1000" step="1" value="'+esc(p.fps)+'" aria-label="Лимит FPS" aria-describedby="gamehint"> FPS</label>'+
+    '<div class="tabs">'+shortcuts+'</div></div>')+
+   '<div class="game-actions">'+btn('savegame','Сохранить',true)+btn('resetgame','Вернуть исходные')+'<span class="sub" id="gamehint" role="status"></span></div>';
+ }
+ case 'mode':return head('Игровой режим','Управление фоновыми программами и загрузками во время игры.')+'<div class="big" style="font-family:inherit;font-size:clamp(44px,6.2vw,86px)">'+(mode?'Включён':'Выключен')+'</div>'+actions(btn('mode',mode?'Выключить режим':'Включить режим',true),link('mode-options','Параметры режима'))+section('На время игры',line('Фоновые загрузки Windows','Delivery Optimization',tag(modePrefs.downloads?'До 10%':'Без ограничения'))+line('Закрываемые программы','Выбранные приложения',tag([modePrefs.discord,modePrefs.steam].filter(Boolean).length+' из 2')));
+ case 'mode-options':return head('На время игры','Выбери, как игровой режим будет обращаться с фоновыми задачами.')+section('Закрывать приложения',sw('pref','discord','Discord','Завершить клиент при включении режима.',modePrefs.discord)+sw('pref','steam','Steam','Закрыть клиент при включении режима.',modePrefs.steam)+sw('pref','force','Принудительное закрытие','Для зависших приложений. Несохранённые данные могут потеряться.',modePrefs.force,!modePrefs.discord&&!modePrefs.steam))+section('Загрузки и память',sw('pref','downloads','Ограничить загрузки Windows','До 10% измеренной пропускной способности.',modePrefs.downloads)+sw('pref','purge','Освобождать standby-память','Доступно на ПК с 16 ГБ RAM или меньше.',false,true))+actions(link('mode','Готово',true));
+ case 'history':return head('История изменений','Здесь хранятся планы настройки и их исходные состояния.')+history.map((r,i)=>line(r.label,r.time+' · '+r.count+' блоков',i===0&&!r.rolled?link('rollback','Открыть откат'):tag(r.rolled?'Отменено':'Архив'))).join('')+actions(link('selfcheck','Самопроверка'),link('presets','Новая настройка'));
+ case 'rollback':return head('Откат изменений','Восстановление значений из копии последней настройки.')+stats([['Последний набор',history[0].label],['Блоков',String(history[0].count)],['Состояние',history[0].rolled?'Отменено':'Можно вернуть']])+section('Перед откатом',line('Сохранённые параметры','Значения реестра и системных настроек берутся из резервной копии.')+line('Программы и файлы','Для удалённых файлов и установленных программ может потребоваться ручное восстановление.'))+actions(btn('rollback','Подтвердить откат',true,history[0].rolled),link('history','К истории'));
+ case 'selfcheck':return head('Самопроверка','Сверяет состояние системы с последним применённым планом.')+stats([['Последняя проверка',checked?'Только что':'12:43'],['Проверки','3 группы'],['Расхождения',history[0].rolled?'—':'0']])+line('Средства BOOST','Служебные скрипты и каталог состояния.',tag('Доступны'))+line('Копия настроек','Последняя запись об установке.',tag('Найдена'))+line('Применённые параметры','Значения из последнего плана.',tag(history[0].rolled?'После отката':'Совпадают'))+actions(btn('check','Проверить ещё раз',true),link('after','Отчёт после входа'),link('checker','Tweak Check'));
+ case 'after':return head('Отчёт после входа','Один отчёт через пять минут после следующего входа в Windows.')+sw('switch','after','Подготовить отчёт','После записи отчёта задача автоматически снимается.',after)+section('Что попадёт в отчёт',line('Состояние настроек','Сверка с последним планом BOOST.')+line('Результат проверки','Запись для просмотра после следующего входа.'))+actions(link('selfcheck','К самопроверке',true));
+ case 'checker':return head('Tweak Check','Отдельный просмотр изменений Windows, в том числе внесённых другими программами.')+stats([['Область','Windows'],['Операция','Чтение'],['Проверка',scanned?'Завершена':'Готова']])+section(scanned?'Пример результата':'Разделы проверки',line('Питание','Схемы и системные политики.',scanned?tag('Сбалансированный'):'')+line('Игровая графика','Параметры графической подсистемы Windows.',scanned?tag('Game Mode включён'):'')+line('Таймеры','Параметры загрузчика.',scanned?tag('По умолчанию'):''))+actions(btn('scan',scanned?'Повторить проверку':'Запустить проверку',true),link('selfcheck','К самопроверке'));
+ case 'guides':return head('Программы и гайды','Двенадцать утилит для диагностики, записи кадров и настройки ПК.')+two(section('Компоненты и процессы',guides.slice(0,6).map((g,i)=>rowlink('guide-'+i,g.name,g.purpose)).join('')),section('Тесты и настройка',guides.slice(6).map((g,i)=>rowlink('guide-'+(i+6),g.name,g.purpose)).join('')));
+ case 'updates':return head('Обновление BOOST','Установка новой версии в отдельную папку с сохранением предыдущей.')+stats([['Установлено','3.0.18'],['Канал','Релизы'],['Источник','GitHub']])+section('Пакет программы',line('Проверить релиз',updated?'Демонстрационная версия совпадает с версией релиза.':'Сравнить версию установленного пакета с релизом.',btn('update','Проверить'))+line('Скачанный архив','Выбрать ZIP для предварительного просмотра.','<label class="btn pickfile">Выбрать ZIP<input id="zip" type="file" accept=".zip" aria-label="Выбрать ZIP"></label>'))+section('Установленные инструменты',rowlink('tools-update','Служебные скрипты','Обновить локальные инструменты из этого комплекта.'));
+ case 'tools-update':return head('Служебные скрипты','Обновление инструментов активной установки из текущего комплекта BOOST.')+line('Игровой режим','Переключение временных настроек.',tag('3.0.18'))+line('Самопроверка','Сверка применённых значений.',tag('3.0.18'))+line('Восстановление','Используется сохранённое состояние.',tag('3.0.18'))+actions(btn('tools',toolsUpdated?'Проверить снова':'Обновить в макете',true),link('updates','К обновлениям'));
+ case 'about':return head('Ссылки автора','PLAYSIN · игровые настройки Windows и инструменты для ПК.')+line('Telegram','Канал автора.',anchorExternal('https://t.me/playsin333tgk','Открыть'))+line('Discord','Сервер сообщества.',anchorExternal('https://discord.gg/brMD3VYUAu','Открыть'))+line('YouTube','Видео PLAYSIN.',anchorExternal('https://www.youtube.com/@plays1n','Открыть'))+actions(link('exit','Завершить просмотр'));
+ case 'exit':return head('Сеанс завершён','Можно закрыть вкладку или вернуться в рабочее пространство.')+actions(link('home','На главную',true));
+ }
+}
+function valid(n){return n!==''&&Number.isInteger(Number(n))&&n>=0&&n<=1000}
+function gameStatus(){
+ const p=drafts[active],base=profiles[active],ok=valid(p.fps),dirty=+p.gpu!==base.gpu||+p.fps!==base.fps;
+ $('#fps').setAttribute('aria-invalid',String(!ok));
+ $('#frametime').textContent=ok&&+p.fps>0?(1000/+p.fps).toLocaleString('ru',{maximumFractionDigits:2})+' мс/кадр':'';
+ $('[data-do="savegame"]').disabled=!ok||!dirty;
+ const original=baseline[active];
+ $('[data-do="resetgame"]').disabled=ok&&!dirty&&base.gpu===original.gpu&&base.fps===original.fps;
+ $('#gamehint').textContent=!ok?'Введи целое число от 0 до 1000.':dirty?'Есть изменения.':message;
+ document.querySelectorAll('[data-fps]').forEach(b=>b.setAttribute('aria-pressed',String(ok&&+p.fps===+b.dataset.fps)));
+}
+function render(){
+ const hash=location.hash.slice(1),id=Object.hasOwn(pages,hash)?hash:'home',parent=toolsNav(id);
+ if(current!==id){message='';window.scrollTo(0,0);$('.stage').scrollTop=0}
+ current=id;
+ for(const item of document.querySelectorAll('#main-nav a')){
+  const route=item.hash.slice(1);
+  item.classList.toggle('active',route===parent);
+  if(route===parent)item.setAttribute('aria-current',route===id?'page':'location');
+  else item.removeAttribute('aria-current');
+ }
+ $('.stage').innerHTML=screen(id)+(message&&id!=='game'?'<div role="status" class="log">'+esc(message)+'</div>':'');
+ if(window.playsinDesktop)window.playsinDesktop.afterRender(id);
+ else if(id==='game')gameStatus();
+ document.title=pages[id]+' — PLAYSIN BOOST';
+}
+function run(action){
+ switch(action){
+ case 'manual':selected.clear();preset='';location.hash='manual';return;
+ case 'apply':if(!selected.size)return;lastPlan=[...selected];history.unshift({label:preset?sets[preset][0]:'Собственный набор',count:selected.size,time:'Только что',rolled:false});location.hash='result';return;
+ case 'rollback':if(history[0].rolled)return;history[0].rolled=true;location.hash='history';return;
+ case 'mode':mode=!mode;break;
+ case 'savegame':if(!valid(drafts[active].fps))return;Object.assign(profiles[active],drafts[active],{fps:+drafts[active].fps});message='Изменения сохранены.';break;
+ case 'resetgame':Object.assign(profiles[active],baseline[active]);drafts[active]={...profiles[active]};message='Исходные параметры восстановлены.';break;
+ case 'check':checked=true;message='Самопроверка завершена.';break;
+ case 'scan':scanned=true;message='Демонстрационная проверка завершена.';break;
+ case 'update':updated=true;message='Проверка завершена. В примере установлена версия 3.0.18.';break;
+ case 'tools':toolsUpdated=true;message='Служебные скрипты в макете обновлены.';break;
+ }render();
+}
+$('#main-nav').innerHTML=groups.map(([title,items])=>
+ '<div class="navgroup"><small>'+title+'</small>'+items.map(([route,label])=>
+  '<a href="#'+route+'">'+icon(route)+label+'</a>').join('')+'</div>').join('');
+const menuToggle=$('#menu-toggle');
+function setMenu(open){
+ menuToggle.setAttribute('aria-expanded',String(open));
+ menuToggle.innerHTML=icon(open?'close':'menu')+'Меню';
+}
+const menuOpen=()=>menuToggle.getAttribute('aria-expanded')==='true';
+setMenu(false);
+menuToggle.addEventListener('click',()=>setMenu(!menuOpen()));
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&menuOpen()){setMenu(false);menuToggle.focus()}
+});
+document.addEventListener('click',e=>{
+ if(!menuOpen())return;
+ if(e.target.closest('.side a')){
+  setMenu(false);
+  $('.stage').focus({preventScroll:true});
+ }else if(!e.target.closest('.side'))setMenu(false);
+});
+matchMedia('(max-width:620px)').addEventListener('change',()=>setMenu(false));
+window.addEventListener('hashchange',()=>{if(menuOpen())setMenu(false);render()});
+document.addEventListener('click',e=>{
+ const t=e.target.closest('[data-do],[data-go],[data-game],[data-fps]');if(!t)return;
+ if(t.hasAttribute('data-do'))run(t.dataset.do);
+ if(t.hasAttribute('data-go'))location.hash=t.dataset.go;
+ if(t.hasAttribute('data-game')){active=+t.dataset.game;drafts[active]={...profiles[active]}}
+ if(t.hasAttribute('data-fps')){drafts[active].fps=+t.dataset.fps;$('#fps').value=t.dataset.fps;gameStatus()}
+});
+document.addEventListener('input',e=>{if(e.target.id==='fps'){drafts[active].fps=e.target.value;gameStatus()}});
+document.addEventListener('change',e=>{
+ const t=e.target;
+ if(t.id==='gpu'){drafts[active].gpu=+t.value;gameStatus();return}
+ if(t.hasAttribute('data-preset')){preset=t.dataset.preset;selected.clear();sets[preset][2].forEach(k=>selected.add(k));return}
+ if(t.hasAttribute('data-block')){const k=t.dataset.block;t.checked?selected.add(k):selected.delete(k);preset='';$('.actions a').textContent='Посмотреть план · '+selected.size;return}
+ if(t.hasAttribute('data-pref')){modePrefs[t.dataset.pref]=t.checked;if(!modePrefs.steam&&!modePrefs.discord)modePrefs.force=false;render();return}
+ if(t.dataset.switch==='after'){after=t.checked;render();return}
+ if(t.files&&t.files.length){const name=t.files[0].name;
+  if(t.id==='exe'&&/\.exe$/i.test(name)){const p={name:name.replace(/\.exe$/i,''),exe:name,gpu:0,fps:0};profiles.push(p);baseline.push({...p});drafts.push({...p});active=profiles.length-1;location.hash='game';return}
+  if(t.id==='zip'&&/\.zip$/i.test(name))message='Выбран архив '+name+'. Это предварительный просмотр.';else message='Формат файла не подходит.';
+  render();
+ }
+});
+render();
+</script></body></html>

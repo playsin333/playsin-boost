@@ -69,7 +69,7 @@ $BR = @{
 # @brand-end
 
 # PLAYSIN BOOST 3.0 · playsin333
-$P3Version   = '3.0.17'
+$P3Version   = '3.0.18'
 $P3Root      = Join-Path $env:SystemDrive $BR.Tag
 $OtherRoot   = Join-Path $env:SystemDrive $BR.Other
 $Desktop     = [Environment]::GetFolderPath('Desktop')
@@ -220,7 +220,7 @@ public static class P3Graphics {
         if(p==IntPtr.Zero) throw new InvalidOperationException("RTSS SDK export is missing: "+name);
         return Marshal.GetDelegateForFunctionPointer(p,type);
     }
-    static uint Rtss(string directory, uint? limit) {
+    static uint Rtss(string directory, string profile, uint? limit) {
         string path=Path.Combine(Path.GetFullPath(directory),"RTSSHooks64.dll");
         IntPtr module=LoadLibraryEx(path,IntPtr.Zero,0x1100);
         if(module==IntPtr.Zero) throw new InvalidOperationException("RTSSHooks64.dll could not be loaded");
@@ -235,12 +235,12 @@ public static class P3Graphics {
                 set=(Property)Proc(module,"SetProfileProperty",typeof(Property));
                 update=(Update)Proc(module,"UpdateProfiles",typeof(Update));
             }
-            load("");
+            load(profile);
             if(!get("FramerateLimit",data,4)) throw new InvalidOperationException("RTSS FramerateLimit is unavailable");
             if(limit.HasValue) {
                 Marshal.WriteInt32(data,unchecked((int)limit.Value));
                 if(!set("FramerateLimit",data,4)) throw new InvalidOperationException("RTSS rejected FramerateLimit");
-                save("");update();load("");
+                save(profile);update();load(profile);
                 if(!get("FramerateLimit",data,4)) throw new InvalidOperationException("RTSS readback failed");
             }
             uint actual=unchecked((uint)Marshal.ReadInt32(data));
@@ -248,8 +248,26 @@ public static class P3Graphics {
             return actual;
         } finally { Marshal.FreeHGlobal(data);FreeLibrary(module); }
     }
-    public static uint ReadRtssLimit(string directory) { return Rtss(directory,null); }
-    public static void WriteRtssLimit(string directory,uint value) { Rtss(directory,value); }
+    public static uint ReadRtssLimit(string directory) { return Rtss(directory,"",null); }
+    public static void WriteRtssLimit(string directory,uint value) { Rtss(directory,"",value); }
+    static string ExistingRtssProfile(string directory,string name) {
+        if (String.IsNullOrWhiteSpace(name) || Path.GetFileName(name)!=name ||
+            !name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(Path.Combine(directory,"Profiles",name+".cfg")))
+            throw new InvalidOperationException("RTSS: нет доступного профиля этого EXE.");
+        IntPtr encoded=Marshal.StringToHGlobalAnsi(name);
+        try {
+            if (Marshal.PtrToStringAnsi(encoded)!=name)
+                throw new InvalidOperationException("RTSS: имя EXE недоступно в кодировке профилей.");
+        } finally { Marshal.FreeHGlobal(encoded); }
+        return name;
+    }
+    public static uint ReadGameLimit(string directory,string name) {
+        return Rtss(directory,ExistingRtssProfile(directory,name),null);
+    }
+    public static void WriteGameLimit(string directory,string name,uint value) {
+        Rtss(directory,ExistingRtssProfile(directory,name),value);
+    }
 }
 "@
 }
@@ -514,16 +532,20 @@ function Invoke-Native([string]$Exe, [string[]]$ArgList) {
 
 # JSON is validated before replacing the current file. Never delete a good backup on failure.
 function Write-JsonAtomic([string]$Path, $Object, [int]$Depth = 12) {
+    $text = ConvertTo-Json -InputObject $Object -Depth $Depth
+    [void](ConvertFrom-Json $text -ErrorAction Stop)
+    Write-BoostTextAtomic $Path $text
+}
+
+function Write-BoostTextAtomic([string]$Path, [string]$Text) {
     if (Test-Path -LiteralPath $Path) {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
         if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw ('Файл бэкапа является ссылкой: ' + $Path) }
     }
-    $text = ConvertTo-Json -InputObject $Object -Depth $Depth
-    [void](ConvertFrom-Json $text -ErrorAction Stop)
     $tmp = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
         [IO.File]::WriteAllText($tmp, $text, $Utf8NoBom)
-        [void](ConvertFrom-Json ([IO.File]::ReadAllText($tmp, [Text.Encoding]::UTF8)) -ErrorAction Stop)
+        if ([IO.File]::ReadAllText($tmp, [Text.Encoding]::UTF8) -cne $Text) { throw ('Ошибка проверки записи: ' + $Path) }
         if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, ($Path + '.bak')) }
         else { [IO.File]::Move($tmp, $Path) }
     } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
@@ -590,6 +612,19 @@ function Read-Json([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
     try { return (ConvertFrom-Json ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)) -ErrorAction Stop) }
     catch { throw ('Не удалось прочитать ' + $Path + '. Настройки остановлены. Сохрани файл и его .bak для восстановления. ' + $_.Exception.Message) }
+}
+
+function Read-RegistryBackup {
+    $data = Read-Json $RegFile
+    if ($null -eq $data -or $data.Items -isnot [array]) {
+        throw ('Отсутствует или повреждён бэкап реестра: ' + $RegFile + '. Проверь исходный файл и его .bak.')
+    }
+    foreach ($entry in $data.Items) {
+        if (-not $entry.Path -or $null -eq $entry.Name -or $null -eq $entry.Existed -or -not $entry.NewKind) {
+            throw 'Повреждена запись бэкапа реестра. Проверь registry.json и его .bak.'
+        }
+    }
+    return $data
 }
 
 function Get-BootMs($Since) {
@@ -790,7 +825,9 @@ function Save-State {
 
 function Initialize-Backup {
     if (-not (Test-Path -LiteralPath $P3Root)) { [void](New-Item -ItemType Directory -Path $P3Root -Force) }
-    $old = Read-Json $RegFile
+    $old = $null
+    if (Test-Path -LiteralPath $StateFile) { $old = Read-RegistryBackup }
+    elseif (Test-Path -LiteralPath $RegFile) { throw 'Обнаружен бэкап реестра без state.json. Проверь state.json и его .bak.' }
     if ($old -and $old.Items) {
         foreach ($e in @($old.Items | ForEach-Object { $_ })) {
             if ($null -eq $e) { continue }
@@ -1103,10 +1140,12 @@ function Get-OneDriveInfo {
     if (-not $why) {
         foreach ($a in @(Get-RegSubKeys 'HKCU\Software\Microsoft\OneDrive\Accounts')) {
             $f = Get-RegValue ('HKCU\Software\Microsoft\OneDrive\Accounts\' + $a) 'UserFolder'
-            if ($f -and (Test-Path -LiteralPath ([string]$f.Value))) {
-                $cloud = @(Get-ChildItem -LiteralPath ([string]$f.Value) -Recurse -Force -File -ErrorAction SilentlyContinue | Select-Object -First 2000 | Where-Object { ([int]$_.Attributes -band 0x400000) -or ([int]$_.Attributes -band 0x1000) } | Select-Object -First 1)
-                if ($cloud.Count -gt 0) { $why = 'в OneDrive есть файлы, которые лежат только в облаке'; break }
-            }
+            try {
+                if (-not $f -or -not (Test-Path -LiteralPath ([string]$f.Value) -PathType Container -ErrorAction Stop)) { throw 'папка недоступна' }
+                $cloud = Get-ChildItem -LiteralPath ([string]$f.Value) -Recurse -Force -ErrorAction Stop |
+                    Where-Object { ([int]$_.Attributes -band 0x441000) -ne 0 } | Select-Object -First 1
+                if ($cloud) { $why = 'в OneDrive есть данные, доступные по запросу'; break }
+            } catch { $why = 'не удалось полностью проверить папку OneDrive'; break }
         }
     }
     return @{ Installed = $installed; Setups = @($setups | Select-Object -Unique); Block = $why }
@@ -1564,8 +1603,13 @@ function Install-Program($P, [string]$Winget) {
     if ($P.Id -eq 'Wagnardsoft.ISLC') { return ('скачан в «' + (Split-Path -Leaf $ProgDir) + '», распаковать вместе с продавцом') }
     Write-Host ('   Открываю установщик ' + $P.Title + ', пройди его до конца...') -ForegroundColor Yellow
     $pr = Start-Process -FilePath $file -PassThru
-    [void]$pr.WaitForExit(900000)
-    return ('скачан с ' + $P.Site + ', подпись проверена, установщик пройден')
+    try {
+        if (-not $pr.WaitForExit(900000)) { throw 'Время ожидания истекло. Установщик может продолжать работу.' }
+        if ($pr.ExitCode -eq 1602) { throw 'Установка отменена пользователем.' }
+        if ($pr.ExitCode -notin @(0,3010,1641)) { throw ('Код завершения установщика: ' + $pr.ExitCode) }
+        if ($pr.ExitCode -ne 0) { return 'установщик завершился успешно, требуется перезагрузка' }
+    } finally { $pr.Dispose() }
+    return ('скачан с ' + $P.Site + ', подпись проверена, код выхода установщика 0')
 }
 
 # Process Lasso: не запускаем, автозапуск выключаем до настройки с продавцом (иначе он меняет схему питания)
@@ -1697,10 +1741,10 @@ function Test-Unpacked {
 function Test-SameUser {
     try {
         $owner = [string](Get-CimInstance Win32_ComputerSystem).UserName
-        if (-not $owner) { return $true }
+        if (-not $owner) { return $false }
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
         return ($owner -ieq $me)
-    } catch { return $true }
+    } catch { return $false }
 }
 
 # Старые бэкапы: пак 2.x или Input Lag без отката, BOOST другой сборки, свой прошлый запуск
@@ -1889,7 +1933,7 @@ function Ask-Vbs($Sys, $Ctx, $Ans) {
 function Get-RtssDirectory {
     $candidates=@()
     foreach ($key in @('HKLM\SOFTWARE\Unwinder\RTSS','HKLM\SOFTWARE\WOW6432Node\Unwinder\RTSS','HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RTSS','HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\RTSS')) {
-        foreach ($name in @('InstallPath','InstallLocation')) {
+        foreach ($name in @('InstallDir','InstallPath','InstallLocation')) {
             try { $v=Get-RegValue $key $name;if ($v -and $v.Value) {$candidates+=[string]$v.Value} } catch {}
         }
     }
@@ -1908,8 +1952,9 @@ function Select-FrameLimit($Sys, [bool]$RaiseRefresh) {
         Write-Host '    0 — без ограничения со стороны выбранного лимитера'
         if ($hz -gt 0 -and $hz -le 1000) { Write-Host ('    М — по частоте основного монитора: '+$hz+' Гц → '+$hz+' FPS') }
         else { Write-Host '    Частота монитора недоступна; можно указать своё число.' }
-        Write-Host '    Или введи своё число от 1 до 1000. Пустой ответ не выбирает лимит.'
+        Write-Host '    Или введи своё число от 1 до 1000. Enter — сохранить текущий лимит.'
         $answer=(Read-Line).Trim();$fps=-1
+        if (-not $answer) { return $null }
         if ($answer -match '^(м|m)$' -and $hz -gt 0 -and $hz -le 1000) {$fps=$hz}
         elseif ($answer -match '^\d{1,4}$') { $number=0;if ([int]::TryParse($answer,[ref]$number) -and $number -le 1000) {$fps=$number} }
         if ($fps -lt 0) { Write-Host '  Введи 0, М или число от 1 до 1000.' -ForegroundColor Yellow;continue }
@@ -1923,7 +1968,7 @@ function Select-FrameLimit($Sys, [bool]$RaiseRefresh) {
     }
 }
 function Get-FrameLimitText($Frame) {
-    if (-not $Frame) { return 'не задан' }
+    if (-not $Frame) { return 'сохранить текущее значение' }
     $value=([string]$Frame.Value+' FPS');if ([int]$Frame.Value -eq 0) {$value='без ограничения выбранного лимитера (0)'}
     $names=@{Nvidia='общий профиль NVIDIA';RTSS='общий профиль RTSS';Manual='ручная настройка, автоматически не применяется'}
     return ($value+' · '+$names[[string]$Frame.Backend])
@@ -2937,20 +2982,29 @@ function Invoke-Apps($Sys, $A, $Ctx) {
             $clsid = 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
             if (Test-Path -LiteralPath ($clsid + '\InprocServer32')) { Log SKIP 'Старое меню правой кнопки уже включено' }
             else {
+                $State.ClassicMenu = $true; Save-State
                 [void](New-Item -Path ($clsid + '\InprocServer32') -Force)
                 Set-ItemProperty -LiteralPath ($clsid + '\InprocServer32') -Name '(default)' -Value ''
-                $State.ClassicMenu = $true; Save-State
                 Log OK 'Старое меню правой кнопки вкл (после перезагрузки)'
             }
         } catch { Log ERR ('Меню правой кнопки: ' + $_.Exception.Message) }
     }
     if ($A.OneDrive) {
+        $live = Get-OneDriveInfo
+        if ($live.Block) { Log ERR ('Удаление OneDrive остановлено: ' + $live.Block); return }
         try { Get-Process -Name 'OneDrive' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } catch {}
         $done = $false
-        foreach ($exe in $Ctx.OneDrive.Setups) {
+        foreach ($exe in $live.Setups) {
             $odArgs = @('/uninstall')
             if ($exe -match 'Program Files') { $odArgs += '/allusers' }
-            try { $pr = Start-Process -FilePath $exe -ArgumentList $odArgs -PassThru -WindowStyle Hidden; if ($pr.WaitForExit(180000)) { $done = $true; break } } catch {}
+            try {
+                $pr = Start-Process -FilePath $exe -ArgumentList $odArgs -PassThru -WindowStyle Hidden -ErrorAction Stop
+                try {
+                    if (-not $pr.WaitForExit(180000)) { throw 'Время ожидания удаления OneDrive истекло.' }
+                    if ($pr.ExitCode -ne 0) { throw ('Код удаления OneDrive: ' + $pr.ExitCode) }
+                } finally { $pr.Dispose() }
+                if (-not (Get-OneDriveInfo).Installed) { $done = $true; break }
+            } catch { Log ERR $_.Exception.Message; return }
         }
         if ($done) { $State.OneDriveRemoved = $true; Save-State; Log OK 'OneDrive удалён (файлы на ПК остались в папке OneDrive)' }
         else { Log ERR 'OneDrive не удалился. Руками: Параметры > Приложения > Microsoft OneDrive > Удалить' }
@@ -3598,7 +3652,7 @@ function Undo-Misc($St) {
     Section 'Defender, память, меню, монитор'
     if ($St.DefenderOld) {
         try { Set-MpPreference -ScanAvgCPULoadFactor ([int]$St.DefenderOld.ScanAvgCPULoadFactor) -EnableLowCpuPriority ([bool]$St.DefenderOld.EnableLowCpuPriority) -ErrorAction Stop; Log OK 'Defender: нагрузка проверки как была' }
-        catch { Log SKIP ('Defender сейчас недоступен: ' + $_.Exception.Message) }
+        catch { Log ERR ('Defender сейчас недоступен: ' + $_.Exception.Message) }
     }
     $ex = @($St.DefExcl | Where-Object { $_ })
     if ($ex.Count -gt 0) {
@@ -3607,8 +3661,31 @@ function Undo-Misc($St) {
     }
     Undo-MemoryCompression $St
     if ($St.ClassicMenu) {
-        try { Remove-Item -LiteralPath 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}' -Recurse -Force -ErrorAction Stop; Log OK 'Меню правой кнопки как в Windows 11 (после перезагрузки)' }
-        catch { if (Test-Path -LiteralPath 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}') { Log ERR ('Меню правой кнопки: ' + $_.Exception.Message) } }
+        $root = 'HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
+        $sub = $root + '\InprocServer32'
+        try {
+            $original = Get-RegValue $sub ''
+            if ($original -and ($original.Kind -ne 'String' -or $original.Value -cne '')) {
+                Log INFO 'Меню изменилось после BOOST. Текущее значение сохранено.'
+            } else {
+                if ($original) { Remove-RawReg $sub '' }
+                # Delete only an empty leaf. Never recursively remove the CLSID or other values.
+                $base = Open-RegBase ([Microsoft.Win32.RegistryHive]::CurrentUser)
+                try {
+                    $parent = $base.OpenSubKey($root.Substring(5), $true)
+                    if ($parent) {
+                        try {
+                            $leaf = $parent.OpenSubKey('InprocServer32')
+                            if ($leaf) {
+                                try { $empty = $leaf.SubKeyCount -eq 0 -and $leaf.ValueCount -eq 0 } finally { $leaf.Close() }
+                                if ($empty) { $parent.DeleteSubKey('InprocServer32',$false) }
+                            }
+                        } finally { $parent.Close() }
+                    }
+                } finally { $base.Close() }
+                Log OK 'Настройка классического меню возвращена'
+            }
+        } catch { Log ERR ('Меню правой кнопки: ' + $_.Exception.Message) }
     }
     if ($St.Monitor) {
         try {
@@ -3641,7 +3718,7 @@ function Main {
     Set-NoQuickEdit
     Show-Head 'ОТКАТ'
     $St = Read-Json $StateFile
-    $Rg = Read-Json $RegFile
+    if (-not $St -and (Test-Path -LiteralPath $RegFile)) { throw 'Файл состояния отсутствует. Проверь state.json и его .bak.' }
     if (-not $St -or $St.RolledBack) {
         Write-Host ''
         Write-Host '  Откатывать нечего: BOOST не запускали или откат уже сделан.' -ForegroundColor Yellow
@@ -3655,22 +3732,35 @@ function Main {
     if (-not (Ask 'Откатываем?' '' 'Откатить' 'Отмена' 1)) { return 2 }
 
     Enter-BoostLock
-    $St = Read-Json $StateFile; $Rg = Read-Json $RegFile
-    if (-not $St -or $St.RolledBack) { Write-Host '  Откат уже выполнен.'; return 0 }
+    $St = Read-Json $StateFile
+    if (-not $St) { throw 'Файл состояния недоступен.' }
+    if ($St.RolledBack) { Write-Host '  Откат уже выполнен.'; return 0 }
+    $Rg = Read-RegistryBackup
     Section ('Откат · ' + (Get-Date -Format 'dd.MM.yyyy HH:mm'))
     # Игровой режим: открытое окно режима выключится само по флагу
     if (Test-Path -LiteralPath $GameFile) {
         try { [IO.File]::WriteAllText($GameFlag, 'off') } catch {}
         Start-Sleep -Seconds 3
     }
-    foreach ($t in @($TaskGame, $TaskReset, $TaskAfter)) { try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop } catch {} }
-    Remove-Item -LiteralPath (Join-Path $Desktop ($GameName + '.lnk')) -Force -ErrorAction SilentlyContinue
+    try {
+        $names = @($TaskGame,$TaskReset,$TaskAfter)
+        foreach ($task in @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object { $names -contains $_.TaskName })) {
+            Unregister-ScheduledTask -TaskPath '\' -TaskName $task.TaskName -Confirm:$false -ErrorAction Stop
+        }
+        if (@(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object { $names -contains $_.TaskName }).Count) {
+            throw 'В планировщике остались задачи BOOST.'
+        }
+        Log OK 'Задачи BOOST удалены или уже отсутствуют'
+    } catch { Log ERR ('Не удалось подтвердить удаление задач BOOST: ' + $_.Exception.Message) }
+    $shortcut = Join-Path $Desktop ($GameName + '.lnk')
+    try {
+        if (Test-Path -LiteralPath $shortcut -ErrorAction Stop) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction Stop }
+    } catch { Log ERR ('Ярлык игрового режима: ' + $_.Exception.Message) }
     if (Test-Path -LiteralPath $GameFile) {
         try { [void](Game-Off $St) }
         catch { Log ERR ('Возврат временного лимита загрузок не завершён: '+$_.Exception.Message) }
     }
     Remove-Item -LiteralPath $GameFlag -Force -ErrorAction SilentlyContinue
-    Log OK 'Игровой режим, его ярлык и задачи, задача самопроверки убраны'
 
     if ($Rg -and $Rg.Items) { Undo-Registry $Rg } else { Log SKIP 'Значения реестра не менялись' }
     Undo-Tasks $St
@@ -3703,6 +3793,7 @@ function Main {
         Write-Host '   Перезагрузка через 10 секунд...' -ForegroundColor Yellow
         Start-Sleep -Seconds 3
     } else { Wait-Key '  Не забудь перезагрузить компьютер. Нажми любую клавишу, чтобы закрыть окно...' }
+    if ($Count.ERR -gt 0) { return 1 }
     return 0
 }
 
@@ -4380,6 +4471,8 @@ function Get-NestedText([string]$Kind, [string]$Body, [bool]$WithNv) {
     foreach ($n in @('P3Version', 'P3Root', 'Desktop', 'LogName', 'LogPath', 'LogCopy', 'RegFile', 'StateFile', 'MeasureFile', 'DrsBackup', 'NvDir', 'DrsDir', 'RollbackName', 'GameName', 'CheckName', 'ProgDir', 'TaskAfter', 'TaskGame', 'TaskReset', 'GuidRx')) {
         $L.Add('$' + $n + ' = ' + (Q ([string](Get-Variable -Name $n -ValueOnly))))
     }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $L.Add('if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne ' + (Q $sid) + ') { throw ''Запусти инструмент из учётной записи владельца бэкапа.'' }')
     $L.Add($CommonCode)
     if ($WithNv) { $L.Add($NvCode) }
     $L.Add($NestedCode)
@@ -4415,8 +4508,7 @@ function Install-Nested {
             [void][Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$errors)
             if ($errors.Count -gt 0) { throw 'Скрипт содержит синтаксическую ошибку' }
             $path = Join-Path $P3Root $f[0]
-            [IO.File]::WriteAllText($path, $text, $Utf8NoBom)
-            if ([IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) -cne $text) { throw 'Проверка записанного скрипта не пройдена' }
+            Write-BoostTextAtomic $path $text
         }
         catch { $ok = $false; Log ERR ($f[0] + ': ' + $_.Exception.Message) }
     }
@@ -4698,7 +4790,7 @@ function Invoke-Setup([string]$Mode, [string]$Preset) {
     Write-LogFile ($BR.Title + ' · лог настройки')
     Write-LogFile ('Дата: ' + (Get-Date -Format 'dd.MM.yyyy HH:mm') + '   Профиль: ' + $ProfileTitle[$Prof] + '   Windows: ' + $Sys.Name)
     Write-LogFile $BR.Seller # @client
-    Write-LogFile ('Каждое изменение записано в бэкап ' + $P3Root + ' и откатывается ярлыком «' + $RollbackName + '».')
+    Write-LogFile ('Исходные значения отслеживаемых настроек сохраняются в ' + $P3Root + '. Для их возврата используй «' + $RollbackName + '».')
     Write-HardwareLog $Sys $Prof $Pp $L
 
     Initialize-Backup
@@ -4801,6 +4893,7 @@ function Invoke-Setup([string]$Mode, [string]$Preset) {
     else { Write-LogFile 'Автоотчёт выключен по выбору пользователя. Ручная самопроверка доступна.' }
     if ($Count.ERR -gt 0) { Write-Host '   Были ошибки. Проверь результаты блоков в логе; доступен откат.' -ForegroundColor Yellow }
     Show-Final
+    if ($State.RunStatus -eq 'Failed') { return 1 }
     return 0
 }
 
@@ -4895,6 +4988,144 @@ function Get-GpuPreference([string]$Current, [int]$Value) {
     $parts+=('GpuPreference='+$Value)
     return (($parts -join ';')+';')
 }
+function Get-SingleGameGpu([string]$Exe) {
+    $entry = Get-RegValue 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences' $Exe
+    if ($entry -and $entry.Kind -ne 'String') { throw 'Неизвестный формат профиля GPU.' }
+    $tokens = @(([string]$entry.Value).Split(';') | Where-Object { $_ -match '^\s*GpuPreference\s*=' })
+    if (-not $tokens.Count) { return -1 }
+    if ($tokens.Count -ne 1 -or $tokens[0] -notmatch '^\s*GpuPreference=([012])\s*$') { throw 'Неизвестное значение предпочтения GPU.' }
+    return [int]$Matches[1]
+}
+
+function Set-SingleGameGpu([string]$Exe, [int]$Value) {
+    if ($Value -notin @(-1,0,1,2)) { throw 'Неверное значение GPU.' }
+    $key = 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences'
+    $entry = Get-RegValue $key $Exe
+    if ($entry -and $entry.Kind -ne 'String') { throw 'Неизвестный формат профиля GPU.' }
+    if ($Value -ge 0) {
+        Set-RawReg $key $Exe 'String' (Get-GpuPreference ([string]$entry.Value) $Value)
+    } else {
+        $remaining = @(([string]$entry.Value).Split(';') | Where-Object { $_ -and $_ -notmatch '^\s*GpuPreference=' })
+        if ($remaining.Count) { Set-RawReg $key $Exe 'String' (($remaining -join ';') + ';') }
+        elseif ($entry) { Remove-RawReg $key $Exe }
+    }
+}
+
+function Get-SingleGameBackup([string]$Exe, [string]$Kind, [string]$Rtss) {
+    # Windows uses the full path for GPU. RTSS shares one profile per executable name.
+    $identity = $Exe
+    if ($Kind -eq 'FPS') { $identity = [IO.Path]::Combine($Rtss,[IO.Path]::GetFileName($Exe)) }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $id = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity.ToUpperInvariant())),0,16).Replace('-','') }
+    finally { $sha.Dispose() }
+    return Join-Path (Join-Path $env:LOCALAPPDATA 'PLAYSIN333\GameProfiles') ($Kind + '-' + $id + '.json')
+}
+
+function Get-SingleGameValue([string]$Exe, [string]$Kind, [string]$Rtss) {
+    if ($Kind -eq 'GPU') { return Get-SingleGameGpu $Exe }
+    if ($Kind -ne 'FPS' -or -not $Rtss) { throw 'Профиль RTSS недоступен.' }
+    Initialize-BoostGraphicsNative
+    return [P3Graphics]::ReadGameLimit($Rtss,[IO.Path]::GetFileName($Exe))
+}
+
+function Save-SingleGameValue([string]$Exe, [ValidateSet('GPU','FPS')][string]$Kind, [string]$Rtss, [long]$Expected, [long]$Value, [bool]$Restore) {
+    $file = Get-SingleGameBackup $Exe $Kind $Rtss
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
+    $lock = [IO.File]::Open(($file+'.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    try {
+        $current = Get-SingleGameValue $Exe $Kind $Rtss
+        if ($current -ne $Expected) { throw 'Настройка изменилась после просмотра. Проверь новое значение.' }
+        $history = Read-Json $file
+        if ($history -and ($history.Schema -ne 1 -or $history.Kind -cne $Kind -or $null -eq $history.Original)) { throw 'Не удалось проверить резервную копию.' }
+        if ($Restore) {
+            if (-not $history) { throw 'Исходное значение ещё не сохранено.' }
+            $Value = [long]$history.Original
+        }
+        if ($Kind -eq 'GPU' -and $Value -notin @(-1,0,1,2)) { throw 'Неверный выбор GPU.' }
+        if ($Kind -eq 'FPS' -and ($Value -lt 0 -or $Value -gt [uint32]::MaxValue -or (-not $Restore -and $Value -gt 1000))) { throw 'Неверный лимит FPS.' }
+        if ($Value -ne $current) {
+            if (-not $history) { Write-JsonAtomic $file @{Schema=1;Kind=$Kind;Original=$current} }
+            if ($Kind -eq 'GPU') { Set-SingleGameGpu $Exe $Value }
+            else { [P3Graphics]::WriteGameLimit($Rtss,[IO.Path]::GetFileName($Exe),[uint32]$Value) }
+            if ((Get-SingleGameValue $Exe $Kind $Rtss) -ne $Value) { throw 'Значение после записи не совпало. Исходное значение сохранено.' }
+        }
+        if ($Restore) { [IO.File]::Delete($file) }
+    } finally { $lock.Dispose() }
+}
+
+function Show-SingleGame {
+    Write-Host '  Настроить одну игру' -ForegroundColor Cyan
+    Write-Host '  Вставь полный путь к EXE игры. Enter откроет выбор файла.'
+    $path = (Read-Line).Trim().Trim('"')
+    if (-not $path) {
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog = New-Object Windows.Forms.OpenFileDialog
+        try {
+            $dialog.Title = 'Выбери исполняемый файл игры'
+            $dialog.Filter = 'Приложения Windows (*.exe)|*.exe'
+            if ($dialog.ShowDialog() -ne 'OK') { return }
+            $path = $dialog.FileName
+        } finally { $dialog.Dispose() }
+    }
+    if (-not [IO.Path]::IsPathRooted($path) -or [IO.Path]::GetExtension($path) -ine '.exe' -or -not [IO.File]::Exists($path)) { throw 'Нужен полный путь к существующему EXE игры.' }
+    $exe = [IO.Path]::GetFullPath($path)
+    $name = [IO.Path]::GetFileName($exe)
+    $labels = @{'-1'='По выбору Windows'; '0'='По выбору Windows (явно)'; '1'='Энергосбережение'; '2'='Высокая производительность'}
+    while ($true) {
+        Write-Host ''
+        Write-Host ('  ' + $name) -ForegroundColor Cyan
+        Write-Host ('  ' + $exe)
+        $gpu = $null; $fps = $null
+        try {
+            $gpu = Get-SingleGameValue $exe 'GPU' ''
+            Write-Host ('  GPU Windows: ' + $labels[[string]$gpu])
+        } catch { Write-Host ('  GPU недоступен: ' + $_.Exception.Message) }
+        $rtss = Get-RtssDirectory
+        if ($rtss -and [Environment]::Is64BitProcess) {
+            try {
+                $fps = Get-SingleGameValue $exe 'FPS' $rtss
+                Write-Host ('  Лимит RTSS: ' + $fps + ' FPS (0 — выключен). Профиль общий для файлов с именем ' + $name + '.')
+            } catch {
+                Write-Host '  Личный лимит RTSS недоступен. Открой RTSS и добавь EXE кнопкой Add.'
+                try { Write-Host ('  Общий лимит RTSS: ' + (Get-RtssFrameLimit $rtss) + ' FPS (0 — выключен).') } catch {}
+            }
+        } else { Write-Host '  Лимит FPS: выбери значение в игре или её профиле драйвера. Личный профиль RTSS недоступен.' }
+        Write-Host '  Общие лимиты драйвера и RTSS сохраняются.'
+        $options = @('Вернуться в главное меню')
+        if ($null -ne $gpu) { $options += 'Выбрать GPU' }
+        if ($null -ne $fps) { $options += 'Изменить лимит FPS' }
+        $choice = Ask-Opt 'Что изменить?' '' $options 1
+        if ($choice -eq 1) { return }
+        $restore = $false
+        if ($options[$choice-1] -eq 'Выбрать GPU') {
+            $kind = 'GPU'; $expected = $gpu
+            $values = @('Назад','По выбору Windows','Энергосбережение','Высокая производительность')
+            if (Test-Path -LiteralPath (Get-SingleGameBackup $exe $kind $rtss)) { $values += 'Вернуть исходное значение' }
+            $pick = Ask-Opt 'Предпочтение GPU для этой игры' '' $values 1
+            if ($pick -eq 1) { continue }
+            $restore = $pick -eq 5
+            $target = @(-1,-1,1,2,0)[$pick-1]
+            $summary = $values[$pick-1]
+        } else {
+            $kind = 'FPS'; $expected = $fps; $target = 0
+            Write-Host '  Введи лимит 1–1000, 0 для снятия или Enter для отмены.'
+            if (Test-Path -LiteralPath (Get-SingleGameBackup $exe $kind $rtss)) { Write-Host '  Введи R, чтобы вернуть исходный лимит.' }
+            $answer = (Read-Line).Trim()
+            if (-not $answer) { continue }
+            $restore = $answer -match '^(r|р)$'
+            if ($restore) { $summary = 'Вернуть исходный лимит' }
+            elseif ($answer -match '^\d{1,4}$' -and [int]$answer -le 1000) { $target = [int]$answer; $summary = "$target FPS" }
+            else { Write-Host '  Введи число от 0 до 1000.'; continue }
+        }
+        if (-not (Ask ($name + ' · ' + $kind + ' · ' + $summary + '?') '' 'Применить' 'Отмена' 2)) { continue }
+        try {
+            Save-SingleGameValue $exe $kind $rtss $expected $target $restore
+            Write-Host '  Значение проверено. Перезапусти игру.' -ForegroundColor Green
+            if ($kind -eq 'FPS') { Write-Host '  Для ограничения FPS оставь RTSS запущенным.' }
+        } catch { Write-Host ('  Ошибка: ' + $_.Exception.Message) -ForegroundColor Yellow }
+    }
+}
+
 function Select-GameProfiles($Sys) {
     $paths=@(Get-GameExes | Sort-Object -Unique)
     if (Ask 'Добавить свой EXE игры?' 'Файл не будет запускаться. Можно указать исполняемый файл установленной игры.' 'Добавить' 'Пропустить' 2) {
@@ -5120,7 +5351,10 @@ function Update-InstalledTools {
             Copy-Item -LiteralPath $path -Destination (Join-Path $saved $name) -ErrorAction Stop
         }
         if (-not (Install-Nested)) {
-            foreach ($name in $names) { Copy-Item -LiteralPath (Join-Path $saved $name) -Destination (Join-Path $P3Root $name) -Force -ErrorAction Stop }
+            foreach ($name in $names) {
+                $prior = [IO.File]::ReadAllText((Join-Path $saved $name), [Text.Encoding]::UTF8)
+                Write-BoostTextAtomic (Join-Path $P3Root $name) $prior
+            }
             throw ('Обновление скриптов не удалось; прежние файлы возвращены. Резерв: ' + $saved)
         }
         Write-Host ('  Откат, игровой режим и самопроверка обновлены до ' + $P3Version + '. Настройки Windows и исходный бэкап не менялись.') -ForegroundColor Green
@@ -5438,11 +5672,11 @@ function Main {
     }
     Set-ConsoleLook
     $choice = 0
-    if ($env:P3_ARG -match '^(1|2|4|5|6|7|9|10|12|13|14)$') { $choice = [int]$env:P3_ARG }
+    if ($env:P3_ARG -match '^(1|2|4|5|6|7|9|10|12|13|14|15)$') { $choice = [int]$env:P3_ARG }
     while ($true) {
         if ($choice -eq 0) {
             Show-Banner
-            $choice = Ask-Opt 'Что сделать?' 'Проверка ПК не меняет настройки. Автонастройка предлагает набор, который можно поправить.' @('Настроить автоматически', 'Настроить вручную', 'Проверить ПК', 'История и откат', 'Игровой режим', 'Самопроверка', 'Ссылки автора', 'Выход', 'Обновить служебные скрипты из этой версии', 'Параметры игрового режима', 'Программы и гайды', 'Отчёт после перезагрузки — вкл/выкл', 'Обновить сам пак', 'TWEAK CHECK — проверить изменения Windows') 1
+            $choice = Ask-Opt 'Что сделать?' 'Проверка ПК не меняет настройки. Автонастройка предлагает набор, который можно поправить.' @('Настроить автоматически', 'Настроить вручную', 'Проверить ПК', 'История и откат', 'Игровой режим', 'Самопроверка', 'Ссылки автора', 'Выход', 'Обновить служебные скрипты из этой версии', 'Параметры игрового режима', 'Программы и гайды', 'Отчёт после перезагрузки — вкл/выкл', 'Обновить сам пак', 'TWEAK CHECK — проверить изменения Windows', 'Настроить одну игру') 1
         }
         $env:P3_ARG = [string]$choice
         if (@(1, 2, 4, 5, 6, 9, 10, 12, 13) -contains $choice) {
@@ -5471,6 +5705,7 @@ function Main {
             12 { Show-AfterReportOptions }
             13 { if (Show-PackUpdater) { return 0 } }
             14 { Show-TweakChecker }
+            15 { try { Show-SingleGame } catch { Write-Host ('  ' + $_.Exception.Message) -ForegroundColor Yellow; Wait-Key } }
         }
         $choice = 0
     }

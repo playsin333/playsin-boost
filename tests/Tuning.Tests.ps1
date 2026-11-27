@@ -52,9 +52,11 @@ try {
         $a=Get-Answers @{IsNvidia=$false;IsWin11=$true} 'Strong' @{} $ctx $mode @()
         Verify ($a.FrameLimit.Value -eq 0 -and $script:Inputs.Count -eq 0) ($mode+' requires and retains an explicit zero FPS answer')
     }
-    foreach ($bad in @('','-1','word','1001','1e2')) {$script:Inputs.Enqueue($bad)};$script:Inputs.Enqueue('120')
+    $script:Inputs.Enqueue('')
+    Verify ($null -eq (Select-FrameLimit @{} $false)) 'Enter preserves the existing limit'
+    foreach ($bad in @('-1','word','1001','1e2')) {$script:Inputs.Enqueue($bad)};$script:Inputs.Enqueue('120')
     $f=Select-FrameLimit @{IsNvidia=$false} $false
-    Verify ($f.Value -eq 120 -and $f.Backend -eq 'Manual' -and $script:Inputs.Count -eq 0) 'invalid/empty FPS input cannot silently choose an unlimited or default cap'
+    Verify ($f.Value -eq 120 -and $f.Backend -eq 'Manual' -and $script:Inputs.Count -eq 0) 'invalid FPS input cannot silently choose an unlimited or default cap'
     $script:Inputs.Enqueue('м');$f=Select-FrameLimit @{Refresh=@{Current=144;Max=165}} $false
     Verify ($f.Value -eq 144) 'monitor option uses current refresh when no refresh change is planned'
     $script:Inputs.Enqueue('M');$f=Select-FrameLimit @{Refresh=@{Current=144;Max=165}} $true

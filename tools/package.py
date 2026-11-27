@@ -9,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = [
-    'PLAYSIN BOOST 3.0.bat', 'README.md', 'START-HERE.txt', 'THIRD-PARTY-NOTICES.md', 'PLAYSIN-BOOST-update-source.json',
+    'PLAYSIN BOOST 3.0.bat', 'playsin boost.exe', 'README.md', 'START-HERE.txt', 'THIRD-PARTY-NOTICES.md', 'PLAYSIN-BOOST-update-source.json',
     'nvidia/nvidiaProfileInspector.exe', 'nvidia/nvidiaProfileInspector.exe.config',
     'nvidia/Reference.xml', 'nvidia/NOTICE.txt', 'nvidia/LICENSE',
     'checker/PLAYSIN TWEAK CHECK.bat', 'checker/LICENSE', 'checker/SOURCE.json',

@@ -1,5 +1,7 @@
 # Сторонние компоненты
 
+**Microsoft Edge WebView2.** Оконное приложение использует SDK Microsoft.Web.WebView2 1.0.2903.40. Тексты LICENSE и NOTICE встроены в EXE и доступны в разделе «О программе» по кнопке «Лицензии компонентов».
+
 **NVIDIA Profile Inspector — Orbmu2k.** https://github.com/Orbmu2k/nvidiaProfileInspector.
 Файлы EXE, config и Reference.xml перенесены без изменения из 3.0.11. Уведомление сохранено в `nvidia/NOTICE.txt`, полный MIT License — в `nvidia/LICENSE`. Это не означает поддержку BOOST со стороны NVIDIA или автора компонента.
 

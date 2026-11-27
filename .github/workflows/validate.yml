@@ -35,3 +35,15 @@ jobs:
         run: '& tests/InstalledTool.Tests.ps1'
       - name: Verify disconnected Steam libraries are skipped
         run: '& tests/GameDiscovery.Tests.ps1'
+      - name: Verify single-game selection, isolation and restore
+        run: '& tests/SingleGame.Tests.ps1'
+      - name: Verify recovery and installer regressions
+        run: '& tests/Recovery.Tests.ps1'
+      - name: Verify mocked setup, rollback and checker
+        run: '& tests/Run-Tests.ps1'
+      - name: Verify one-shot reports
+        run: '& tests/AfterReport.Tests.ps1'
+      - name: Verify package updates
+        run: '& tests/Update.Tests.ps1'
+      - name: Verify tuning with mocked system commands
+        run: '& tests/Tuning.Tests.ps1'

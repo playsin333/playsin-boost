@@ -5,17 +5,24 @@
 <p align="center"><b>Бесплатная настройка Windows 10 / 11 x64 от playsin333.</b><br>Готовые наборы, ручной выбор и понятный план до применения.</p>
 
 <p align="center">
-  <a href="https://github.com/playsin333/playsin-boost/raw/refs/heads/main/releases/v3.0.17/PLAYSIN-BOOST-3.0.17.zip"><img src="https://raw.githubusercontent.com/playsin333/playsin-boost/main/assets/download.svg" alt="Скачать PLAYSIN BOOST 3.0.17" width="300" height="64"></a>
+  <a href="https://github.com/playsin333/playsin-boost/raw/refs/heads/main/releases/v3.0.18/PLAYSIN-BOOST-3.0.18.zip"><img src="https://raw.githubusercontent.com/playsin333/playsin-boost/main/assets/download.svg" alt="Скачать PLAYSIN BOOST 3.0.18" width="300" height="64"></a>
 </p>
 <p align="center">
+  <a href="https://github.com/playsin333/playsin-boost/raw/refs/heads/main/playsin%20boost.exe">Скачать только приложение для Windows x64</a> ·
   <a href="https://github.com/playsin333/playsin-boost/blob/main/docs/CHANGELOG.md">Что нового</a> ·
   <a href="https://github.com/playsin333/playsin-boost/blob/main/docs/QUICKSTART.md">Как запустить</a> ·
   <a href="https://discord.gg/brMD3VYUAu">Помощь в Discord</a> ·
   <a href="https://t.me/playsin333tgk">Telegram</a>
 </p>
-<p align="center"><a href="https://github.com/playsin333/playsin-boost/actions/workflows/validate.yml"><img src="https://github.com/playsin333/playsin-boost/actions/workflows/validate.yml/badge.svg" alt="Проверки пакета и источника обновлений"></a><br><sub>3.0.17 · preview · исходники доступны · без обязательной оплаты</sub></p>
+<p align="center"><a href="https://github.com/playsin333/playsin-boost/actions/workflows/validate.yml"><img src="https://github.com/playsin333/playsin-boost/actions/workflows/validate.yml/badge.svg" alt="Проверки пакета и источника обновлений"></a><br><sub>3.0.18 · preview · исходники доступны · без обязательной оплаты</sub></p>
 
 ---
+
+## Приложение 3.0.18
+
+Открой `playsin boost.exe` и выбери игру. В её профиле можно задать видеокарту, изменить лимит FPS существующего профиля RTSS и вернуть исходные значения. Раздел «Мой ПК» показывает оборудование и версию Windows.
+
+Крестик скрывает окно в трей. Если игровой модуль BOOST уже установлен, правый клик по значку рядом с часами включает и выключает режим. Двойной клик возвращает окно. Для полного выхода выбери «Выйти» в меню значка. Приложению нужен Microsoft Edge WebView2 Runtime. Пресеты, общий откат и диагностика в окне пока демонстрационные. Для этих действий используй консольное меню из ZIP.
 
 ## Настройка под твои задачи
 
@@ -31,6 +38,7 @@ PLAYSIN BOOST объединяет настройку фона Windows, авто
 | :--- | :--- |
 | **Проверка ПК** | Сведения о системе без применения настройки |
 | **Готовые наборы и ручной выбор** | Состав можно изменить перед подтверждением |
+| **15 — Настроить одну игру** | Выбери EXE, посмотри предпочтение GPU и лимит профиля RTSS. Каждый параметр можно изменить и вернуть отдельно |
 | **Фоновая работа Windows** | Автозагрузка, службы, задачи и оформление — по выбранному плану |
 | **Игровые параметры** | Поддерживаемый HAGS, предпочтение GPU для выбранных EXE и доступный способ ограничения FPS |
 | **Игровой режим** | Отдельная схема питания и выбранные действия с фоновыми программами |
@@ -61,14 +69,14 @@ PLAYSIN BOOST объединяет настройку фона Windows, авто
 
 ## Начать
 
-1. [Скачай ZIP 3.0.17](https://github.com/playsin333/playsin-boost/raw/refs/heads/main/releases/v3.0.17/PLAYSIN-BOOST-3.0.17.zip) и **распакуй весь комплект** в обычную папку.
+1. [Скачай ZIP 3.0.18](https://github.com/playsin333/playsin-boost/raw/refs/heads/main/releases/v3.0.18/PLAYSIN-BOOST-3.0.18.zip) и **распакуй весь комплект** в обычную папку.
 2. Запусти `PLAYSIN BOOST 3.0.bat`. Папки `nvidia`, `checker` и `Программы` оставь рядом. Используется штатный Windows PowerShell — отдельно устанавливать его не нужно.
 3. Открой **3 — Проверить ПК**, затем выбери набор или ручной выбор. Прочитай план и подтверди нужные действия. Для применения потребуется повышение прав своей учётной записи Windows.
 4. Прочитай итоговый лог и выполни перезагрузку, если она нужна выбранным настройкам.
 
 [Подробная инструкция](https://github.com/playsin333/playsin-boost/blob/main/docs/QUICKSTART.md) · [Частые вопросы](https://github.com/playsin333/playsin-boost/blob/main/docs/FAQ.md) · [Переход со старой версии](https://github.com/playsin333/playsin-boost/blob/main/docs/QUICKSTART.md#переход-со-старой-версии)
 
-Если вместо русского текста видны `???`, смотри [инструкцию](docs/FAQ.md#вместо-русского-текста-вопросительные-знаки).
+Если вместо русского текста видны `???`, смотри [инструкцию](https://github.com/playsin333/playsin-boost/blob/main/docs/FAQ.md#вместо-русского-текста-вопросительные-знаки).
 
 ## Что важно перед настройкой
 
