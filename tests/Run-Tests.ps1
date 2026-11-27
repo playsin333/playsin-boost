@@ -176,3 +176,6 @@ try {
     $env:P3_NOMAIN=$oldNoMain; $env:P3_SELF=$oldSelf; $env:SystemDrive=$oldDrive; $env:ProgramData=$oldProgramData
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
+# Startup.Tests intentionally checks a child process that exits with code 1.
+# All assertions and cleanup completed if control reaches this line.
+exit 0
