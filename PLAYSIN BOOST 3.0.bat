@@ -69,7 +69,7 @@ $BR = @{
 # @brand-end
 
 # PLAYSIN BOOST 3.0 · playsin333
-$P3Version   = '3.0.18'
+$P3Version   = '3.1.0'
 $P3Root      = Join-Path $env:SystemDrive $BR.Tag
 $OtherRoot   = Join-Path $env:SystemDrive $BR.Other
 $Desktop     = [Environment]::GetFolderPath('Desktop')
@@ -94,6 +94,7 @@ $CheckName   = 'Самопроверка ' + $BR.Tag
 $ProgDir     = Join-Path $Desktop ('Программы ' + $BR.Short)
 $TaskAfter   = $BR.Tag + '_BOOST_after'
 $TaskGame    = $BR.Tag + '_BOOST_game'
+$TaskAuto    = $BR.Tag + '_BOOST_auto'
 $TaskReset   = $BR.Tag + '_BOOST_gamereset'
 $GpuClass    = 'HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
 $NetClass    = 'HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
@@ -186,6 +187,24 @@ public static class P3Graphics {
     [StructLayout(LayoutKind.Sequential)] struct QueryAdapter { public uint Handle; public int Type; public IntPtr Data; public uint Size; }
     [StructLayout(LayoutKind.Sequential)] struct CloseAdapter { public uint Handle; }
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool EnumDisplayDevices(string device, uint index, ref DisplayDevice data, uint flags);
+    // EDD_GET_DEVICE_INTERFACE_NAME identifies the active monitor, not just its resolution.
+    public static string PrimaryMonitor() {
+        for (uint i=0;i<64;i++) {
+            var adapter=new DisplayDevice();adapter.cb=Marshal.SizeOf(typeof(DisplayDevice));
+            if (!EnumDisplayDevices(null,i,ref adapter,0)) break;
+            if ((adapter.Flags & 4)==0) continue;
+            string id=null;
+            for (uint n=0;n<64;n++) {
+                var monitor=new DisplayDevice();monitor.cb=Marshal.SizeOf(typeof(DisplayDevice));
+                if (!EnumDisplayDevices(adapter.Name,n,ref monitor,1)) break;
+                if ((monitor.Flags & 1)==0) continue;
+                if (id!=null || String.IsNullOrWhiteSpace(monitor.Id)) return null;
+                id=monitor.Id;
+            }
+            return id;
+        }
+        return null;
+    }
     [DllImport("gdi32.dll")] static extern int D3DKMTOpenAdapterFromDeviceName(ref OpenAdapter data);
     [DllImport("gdi32.dll")] static extern int D3DKMTQueryAdapterInfo(ref QueryAdapter data);
     [DllImport("gdi32.dll")] static extern int D3DKMTCloseAdapter(ref CloseAdapter data);
@@ -430,11 +449,13 @@ function Clear-Keys {
 }
 
 function Read-Line {
+    # Never turn a missing console, a closed pipe or a host exception into an Enter key.
+    if ([Console]::IsInputRedirected) { throw 'Для подтверждения нужен ввод с клавиатуры. Действие отменено.' }
     Clear-Keys
-    $s = ''
-    try { $s = [string](Read-Host '  ') } catch {}
-    if ($null -eq $s) { $s = '' }
-    return $s.Trim()
+    try { $answer = Read-Host '  ' -ErrorAction Stop }
+    catch { throw 'Не удалось прочитать ответ. Действие отменено.' }
+    if ($null -eq $answer) { throw 'Окно ввода закрыто. Действие отменено.' }
+    return $answer.Trim()
 }
 
 # Вопрос: цифра и Enter, пустой Enter = рекомендуемый ответ. Возвращает номер ответа
@@ -512,7 +533,7 @@ function Request-Admin {
     Write-Host '  Нужны права администратора. Сейчас Windows спросит разрешение, нажми «Да».' -ForegroundColor Yellow
     try {
         $argList = @()
-        if ($env:P3_ARG -match '^(1|2|4|5|6|7|9|10|12|13|after|reset)$') { $argList = @($env:P3_ARG) }
+        if ($env:P3_ARG -match '^(1|2|4|5|6|7|9|10|12|13|16|after|reset)$') { $argList = @($env:P3_ARG) }
         $start = @{ FilePath = $env:P3_SELF; Verb = 'RunAs'; ErrorAction = 'Stop' }
         if ($argList.Count -gt 0) { $start.ArgumentList = $argList }
         Start-Process @start
@@ -612,6 +633,65 @@ function Read-Json([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
     try { return (ConvertFrom-Json ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)) -ErrorAction Stop) }
     catch { throw ('Не удалось прочитать ' + $Path + '. Настройки остановлены. Сохрани файл и его .bak для восстановления. ' + $_.Exception.Message) }
+}
+
+function Add-BoostHistory([string]$Category,[string]$Title,[string]$Detail,[string]$Game='',[string]$Outcome='ok') {
+    # History must never overwrite any recovery data or block recovery.
+    $gate=$null
+    try {
+        $path=Join-Path $P3Root 'history.json'
+        if ($Category -eq 'profile') {
+            $folder=Join-Path $env:LOCALAPPDATA 'playsin boost'
+            [void][IO.Directory]::CreateDirectory($folder)
+            $path=Join-Path $folder 'console-history.json'
+        }
+        $gate=[IO.File]::Open(($path+'.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        $items=@()
+        if (Test-Path -LiteralPath $path) {
+            $history=Read-Json $path
+            if ($history.schema -ne 1 -or $history.items -isnot [array]) { throw 'Проверь сохранённый журнал.' }
+            $items=@($history.items | Select-Object -First 299)
+        }
+        $stamp=[long](([datetime]::UtcNow.Ticks-621355968000000000)/10000)
+        $entry=[ordered]@{at=$stamp;category=$Category;title=$Title;detail=$Detail.Substring(0,[Math]::Min(1024,$Detail.Length));game=$Game;outcome=$Outcome}
+        Write-JsonAtomic $path ([ordered]@{schema=1;items=(@($entry)+$items)})
+    } catch { Write-Host ('  Журнал изменений недоступен. '+$_.Exception.Message) -ForegroundColor Yellow }
+    finally {if ($gate) {$gate.Dispose()}}
+}
+
+function Read-StateDocument([string]$Path) {
+    $file = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Нужен обычный файл состояния BOOST.' }
+    $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    if ($text -notmatch '^\s*\{') { throw 'Ожидался объект состояния BOOST.' }
+    $st = ConvertFrom-Json $text -ErrorAction Stop
+    if ($st.Product -cne 'BOOST' -or $st.Product -isnot [string] -or $st.Version -isnot [string] -or $st.Version -notmatch '^3\.[01](?:\.\d+)?$') {
+        throw 'Неизвестный продукт или несовместимая версия состояния.'
+    }
+    if ($st.RolledBack -isnot [bool] -or $st.Runs -isnot [array] -or $st.Runs.Count -eq 0 -or -not $st.Created -or $st.Created -is [array]) { throw 'Не хватает сведений о запуске или откате.' }
+    foreach ($stamp in (@($st.Created) + @($st.Runs))) {
+        $parsed = [datetime]::MinValue
+        if ($stamp -isnot [datetime] -and ($stamp -isnot [string] -or -not [datetime]::TryParse($stamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed))) {
+            throw 'Не удалось прочитать даты запуска BOOST.'
+        }
+    }
+    if ($null -ne $st.PendingDefExcl -and ($st.PendingDefExcl -isnot [string] -or $st.PendingDefExcl -notmatch '^[A-Za-z]:\\.+')) {
+        throw 'Повреждена запись о незавершённом изменении Defender.'
+    }
+    foreach ($name in @('Tasks','DefExcl','PowerDevs','OwnedSchemes','RemovedPkgs','NvSet')) {
+        if ($null -ne $st.$name -and $st.$name -isnot [array]) { throw ('Повреждён список ' + $name) }
+    }
+    return $st
+}
+
+function Read-BoostState {
+    try {
+        if (Test-Path -LiteralPath $StateFile -ErrorAction Stop) { return Read-StateDocument $StateFile }
+        if ((Test-Path -LiteralPath ($StateFile + '.bak')) -or (Test-Path -LiteralPath $RegFile) -or (Test-Path -LiteralPath ($RegFile + '.bak'))) {
+            throw 'Сохранились резервные файлы, но нет основного состояния.'
+        }
+        return $null
+    } catch { throw ('Проверка state.json не пройдена. ' + $_.Exception.Message + ' Для проверки копии выбери пункт 4 «История и откат».') }
 }
 
 function Read-RegistryBackup {
@@ -716,7 +796,9 @@ function Get-RefreshRate {
         if ($dm.dmPelsWidth -eq $w -and $dm.dmPelsHeight -eq $h -and $dm.dmDisplayFrequency -gt $max) { $max = $dm.dmDisplayFrequency }
         $i++
     }
-    return @{ Current = $cur; Max = $max; W = $w; H = $h; Res = ('' + $w + 'x' + $h) }
+    $displayId = $null
+    try { Initialize-BoostGraphicsNative; $displayId = [P3Graphics]::PrimaryMonitor() } catch {}
+    return @{ DisplayId = $displayId; Current = $cur; Max = $max; W = $w; H = $h; Res = ('' + $w + 'x' + $h) }
 }
 
 # Ставит частоту основному монитору для текущего разрешения. true = Windows приняла
@@ -776,7 +858,7 @@ function Get-PowerAc([string]$Scheme, [string]$Sub, [string]$Setting) {
 
 function Get-ActiveScheme {
     $r = Invoke-Native 'powercfg.exe' @('/getactivescheme')
-    if ($r.Out -match '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}') { return $Matches[0] }
+    if ($r.Code -eq 0 -and $r.Out -match '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}') { return $Matches[0] }
     return $null
 }
 
@@ -836,7 +918,7 @@ function Initialize-Backup {
             [void]$RegBackup.Add($e)
         }
     }
-    $s = Read-Json $StateFile
+    $s = Read-BoostState
     if ($s) { foreach ($p in $s.PSObject.Properties) { $State[$p.Name] = $p.Value } }
     if (-not $State.Created) { $State.Created = (Get-Date).ToString('o') }
     if (-not $State.RemovalScopeVersion) {
@@ -1008,10 +1090,12 @@ function Test-WeakGpu($G) {
 
 # Поколение Intel Core по названию: i7-8700 → 8, i5-10400 → 10. Не Intel Core iX → 0
 function Get-IntelGen([string]$Cpu) {
-    if ($Cpu -notmatch 'Intel' -or $Cpu -notmatch 'i[3579]-(\d{4,5})') { return 0 }
+    if ($Cpu -notmatch 'Intel' -or $Cpu -notmatch '\bi[3579]-(\d{4,5})(?:[a-z][a-z0-9]*)?\b') { return 0 }
     $num = $Matches[1]
-    if ($num.Length -eq 5) { return [int]$num.Substring(0, 2) }
-    return [int]$num.Substring(0, 1)
+    # Mobile parts such as 1165G7 and 1240P also have a two-digit generation.
+    if ($num -match '^1[0-4]') { return [int]$num.Substring(0, 2) }
+    if ($num -match '^[2-9]\d{3}$') { return [int]$num.Substring(0, 1) }
+    return 0
 }
 
 # Слабый процессор: Intel до 11 поколения, Ryzen на Zen, Zen+ и Zen 2 (1000–4000, 5300U/5500U/5700U, мобильные 7x2x)
@@ -1260,15 +1344,6 @@ function Get-NvSettings([bool]$WeakVideo, [bool]$Ultra) {
         $set += ,@('Texture filtering - Trilinear optimization', 3066610, 0)
     }
     return $set
-}
-
-function Write-NvNip([string]$Path, $Set) {
-    $xml = @('<?xml version="1.0" encoding="utf-16"?>', '<ArrayOfProfile>', '  <Profile>', '    <ProfileName>Base Profile</ProfileName>', '    <Executeables />', '    <Settings>')
-    foreach ($s in $Set) {
-        $xml += @('      <ProfileSetting>', ('        <SettingNameInfo>' + $s[0] + '</SettingNameInfo>'), ('        <SettingID>' + $s[1] + '</SettingID>'), ('        <SettingValue>' + $s[2] + '</SettingValue>'), '        <ValueType>Dword</ValueType>', '      </ProfileSetting>')
-    }
-    $xml += @('    </Settings>', '  </Profile>', '</ArrayOfProfile>')
-    [IO.File]::WriteAllText($Path, ($xml -join "`r`n"), [Text.Encoding]::Unicode)
 }
 
 # AMD Radeon: Anti-Lag, Chill, Boost в разделе видеокарты, остальное в UMD цифрами в UTF-16.
@@ -1766,7 +1841,7 @@ function Test-OldBackups {
         Write-Host ''
         Write-Host '   Нашёл бэкап старого пака (Lite, Max, Esports или Input Lag), откат которого не делали.' -ForegroundColor Yellow
         Write-Host '   Если ставить BOOST поверх, его откат вернёт настройки старого пака, а не чистой Windows.' -ForegroundColor DarkGray
-        $c = Ask-Opt 'Что делаем?' '' @('Запустить откат старого пака сейчас', 'Выйти') 1
+        $c = Ask-Opt 'Что делаем?' '' @('Запустить откат старого пака сейчас', 'Выйти') 2
         if ($c -eq 1) {
             if ($rb.Count -gt 0) {
                 Start-Process -FilePath $rb[0].FullName -WorkingDirectory $root
@@ -1782,12 +1857,12 @@ function Test-OldBackups {
     foreach ($d in @(Get-ChildItem -LiteralPath $P3Root -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'backup-откачен-*' } | Select-Object -First 1)) {
         Write-LogFile 'Найден старый бэкап, откат уже сделан: старые файлы не трогаю.'
     }
-    $mine = Read-Json $StateFile
+    $mine = Read-BoostState
     if ($mine -and [string]$mine.Product -eq 'BOOST') {
         if ($mine.RolledBack) {
             # Откат делали: старые файлы BOOST убираем в сторону, начинаем с чистого бэкапа
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-            foreach ($f in @('state.json', 'registry.json', 'measure-before.json')) {
+            foreach ($f in @('state.json', 'registry.json', 'measure-before.json', 'state.json.bak', 'registry.json.bak')) {
                 $p = Join-Path $P3Root $f
                 if (Test-Path -LiteralPath $p) { Rename-Item -LiteralPath $p -NewName ([IO.Path]::GetFileNameWithoutExtension($f) + '-откачен-' + $stamp + '.json') }
             }
@@ -1800,7 +1875,7 @@ function Test-OldBackups {
         }
         Write-Host '   BOOST на этом ПК уже запускали.' -ForegroundColor Yellow
         Write-Host '   Исходные значения в бэкапе не перезапишутся, откат всё равно вернёт Windows как до первого запуска.' -ForegroundColor DarkGray
-        if ((Ask-Opt 'Что делаем?' '' @('Применить заново', 'Выйти') 1) -eq 2) { return 'exit' }
+        if ((Ask-Opt 'Что делаем?' '' @('Применить заново', 'Выйти') 2) -eq 2) { return 'exit' }
         return 'again'
     }
     return 'fresh'
@@ -1889,7 +1964,13 @@ function Get-Context($Sys, [string]$Prof) {
     $c.IntelGen = Get-IntelGen $Sys.Cpu
     $c.GameRoots = @(Get-GameRoots)
     $c.OneDrive = Get-OneDriveInfo
-    $c.Closable = @(Get-ClosableFound)
+    $c.Closable = @(Get-ClosableFound | Where-Object { $_ -notmatch 'iCUE|Armoury' })
+    $previous = Read-BoostState
+    if ($previous -and -not $previous.RolledBack) {
+        $c.PreviousMonitor = $previous.Monitor
+        $c.GameClose = @($previous.GameClose | Where-Object { $_ } | Select-Object -Unique)
+        $c.GameForceClose = $previous.GameForceClose -is [bool] -and $previous.GameForceClose
+    }
     $c.ShowIslc = ($Sys.RamGB -le 16)
     $c.MonitorLow = ($Sys.Refresh -and $Sys.Refresh.Max - $Sys.Refresh.Current -ge 5)
     return $c
@@ -2048,19 +2129,17 @@ function Get-Answers($Sys, [string]$Prof, $Fl, $Ctx, [string]$Mode, [string[]]$B
     if ($Blocks -contains 'security' -or $Blocks -contains 'services') { Ask-Vbs $Sys $Ctx $A }
     $A.VbsOff = $false
     $A.VbsNote = ''
-    if ($Blocks -contains 'security' -and -not $A.UsesVbs) {
+    if ($manual -and $Blocks -contains 'security' -and -not $A.UsesVbs) {
         if (-not ($Ctx.Vbs.Running -or $Ctx.Vbs.Hvci)) { $A.VbsNote = 'VBS уже выключена' }
         elseif ($Ctx.Vbs.Locked) { $A.VbsNote = 'VBS закреплена в UEFI (BIOS), батник её не трогает' }
-        elseif ($manual) { $A.VbsOff = ((Ask-Opt 'Выключить VBS и целостность памяти?' "Больше всего FPS на процессорах без MBEC и GMET (Intel до 7-го поколения, Ryzen до 2000).`nЗащита от вредоносных драйверов станет слабее. Откат включит обратно." @('Да', 'Нет') 1) -eq 1) }
-        else { $A.VbsOff = $max }
+        else { $A.VbsOff = ((Ask-Opt 'Выключить VBS и целостность памяти?' "Больше всего FPS на процессорах без MBEC и GMET (Intel до 7-го поколения, Ryzen до 2000).`nЗащита от вредоносных драйверов станет слабее. Откат включит обратно." @('Да', 'Нет') 2) -eq 1) }
         if (-not $A.VbsOff -and -not $A.VbsNote) { $A.VbsNote = 'VBS оставлена по ответу' }
-    } else { $A.VbsNote = 'VBS не трогаю: Valorant, FACEIT или виртуализация' }
+    } else { $A.VbsNote = 'VBS сохраняется по выбранному режиму и ответам' }
 
     # 6. Spectre: только Intel до 9 поколения
     $A.Spectre = $null
-    if ($Blocks -contains 'security' -and $Ctx.IntelGen -gt 0 -and $Ctx.IntelGen -le 9) {
-        if ($manual) { $A.Spectre = ((Ask-Opt ('Защита Spectre и Meltdown (Intel ' + $Ctx.IntelGen + '-го поколения)?') "Выключить: больше скорости на старых Intel, но меньше защиты от атак, например через браузер.`nНа ПК, где только играют, можно выключить." @('Выключить', 'Оставить') 2) -eq 1) }
-        else { $A.Spectre = $max }
+    if ($manual -and $Blocks -contains 'security' -and $Ctx.IntelGen -gt 0 -and $Ctx.IntelGen -le 9) {
+        $A.Spectre = ((Ask-Opt ('Защита Spectre и Meltdown (Intel ' + $Ctx.IntelGen + '-го поколения)?') 'Отключение уменьшает защиту системы. Рекомендуется оставить защиту включённой.' @('Выключить', 'Оставить') 2) -eq 1)
     }
 
     # 7. Пауза обновлений: даже в максимуме «Нет» (FACEIT не пускает без обновлений безопасности)
@@ -2134,12 +2213,19 @@ function Get-Answers($Sys, [string]$Prof, $Fl, $Ctx, [string]$Mode, [string[]]$B
     $A.NoAccel = ($Blocks -contains 'input')
     if ($manual -and $Blocks -contains 'input') { $A.NoAccel = ((Ask-Opt 'Выключить акселерацию мыши?' 'Выключается «Повышенная точность установки указателя», мышь двигается одинаково.' @('Да', 'Нет') 1) -eq 1) }
     $A.Timer = $false
-    if ($manual -and $Blocks -contains 'timer') { $A.Timer = ((Ask-Opt ('Таймер ' + $BR.Short + ' (dynamic tick)?') "Можно попробовать: у части ПК кадры ровнее, у части разницы нет.`nBitLocker батник сам поставит на паузу на одну перезагрузку." @('Да', 'Нет') 2) -eq 1) }
-    else { $A.Timer = $max -and $Blocks -contains 'timer' }
+    if ($Blocks -contains 'timer') { $A.Timer = ((Ask-Opt ('Таймер ' + $BR.Short + ' (dynamic tick)?') "Можно попробовать: у части ПК кадры ровнее, у части разницы нет.`nBitLocker батник сам поставит на паузу на одну перезагрузку." @('Да', 'Нет') 2) -eq 1) }
     $A.Monitor = $false
     if ($Blocks -contains 'input' -and $Ctx.MonitorLow) {
         $A.Monitor = $true
-        if ($manual) { $A.Monitor = ((Ask-Opt ('Монитор работает на ' + $Sys.Refresh.Current + ' Гц, а умеет ' + $Sys.Refresh.Max + ' Гц. Поставить максимум?') 'Старую частоту запишу в бэкап.' @('Да', 'Нет') 1) -eq 1) }
+        if (-not $Sys.Refresh.DisplayId) {
+            $A.Monitor = $false
+            Write-Host '  Основной монитор не удалось однозначно определить. Частота останется прежней.' -ForegroundColor Yellow
+        } elseif ($Ctx.PreviousMonitor -and ($Ctx.PreviousMonitor.DisplayId -ne $Sys.Refresh.DisplayId -or $Ctx.PreviousMonitor.W -ne $Sys.Refresh.W -or $Ctx.PreviousMonitor.H -ne $Sys.Refresh.H)) {
+            $A.Monitor = $false
+            Write-Host '  Монитор или разрешение отличаются от резервной копии. Частота останется прежней.' -ForegroundColor Yellow
+        } elseif ($Ctx.PreviousMonitor -and $Ctx.PreviousMonitor.New -ne $Sys.Refresh.Current) {
+            $A.Monitor = Ask ('Частоту меняли после BOOST. Повысить с ' + $Sys.Refresh.Current + ' до ' + $Sys.Refresh.Max + ' Гц?') ('При откате вернётся исходная частота ' + $Ctx.PreviousMonitor.Old + ' Гц.') 'Повысить' 'Оставить' 2
+        } elseif ($manual) { $A.Monitor = ((Ask-Opt ('Монитор работает на ' + $Sys.Refresh.Current + ' Гц, а умеет ' + $Sys.Refresh.Max + ' Гц. Поставить максимум?') 'Старую частоту запишу в бэкап.' @('Да', 'Нет') 1) -eq 1) }
     }
 
     $A.FrameLimit=Select-FrameLimit $Sys ([bool]$A.Monitor)
@@ -2168,13 +2254,18 @@ function Get-Answers($Sys, [string]$Prof, $Fl, $Ctx, [string]$Mode, [string[]]$B
         if (Ask 'Ограничивать фоновые загрузки Windows во время игрового режима?' 'До 10% измеренной полосы для Delivery Optimization. Не ограничивает Steam/браузер; заданные политики сохраняются. После игры и после входа ограничение возвращается.' 'Ограничивать во время режима' 'Не ограничивать' 2) {$A.GameDownloadPercent=10}
     }
 
-    # 18. Что закрывать в игровом режиме
-    $A.GameClose = @()
-    if ($manual -and $Ctx.Closable.Count -gt 0) {
-        $i = 0
-        $items = @($Ctx.Closable | ForEach-Object { $i++; [pscustomobject]@{ N = $i; Text = $_; Pre = $false } })
-        $pick = @(Ask-Multi 'Игровой режим: что закрывать при включении?' 'Discord, OBS, браузеры, лаунчеры игр, драйверы, звук и антивирус не закрываю никогда.' $items)
-        $A.GameClose = @(for ($j = 0; $j -lt $Ctx.Closable.Count; $j++) { if ($pick -contains ($j + 1)) { $Ctx.Closable[$j] } })
+    # При ручном выборе новое разрешение на принудительное закрытие даётся только в пункте 10.
+    $A.GameClose = @($Ctx.GameClose | Where-Object { $_ })
+    $A.GameForceClose = ($A.GameClose.Count -gt 0 -and [bool]$Ctx.GameForceClose)
+    if ($manual) {
+        $A.GameClose = @()
+        $A.GameForceClose = $false
+        if ($Ctx.Closable.Count -gt 0) {
+            $i = 0
+            $items = @($Ctx.Closable | ForEach-Object { $i++; [pscustomobject]@{ N = $i; Text = $_; Pre = $false } })
+            $pick = @(Ask-Multi 'Игровой режим. Что закрывать при включении?' 'Только штатное закрытие. Выбор заменит предыдущий список и сбросит разрешение на принудительное завершение. Его можно дать в пункте 10.' $items)
+            $A.GameClose = @(for ($j = 0; $j -lt $items.Count; $j++) { if ($pick -contains ($j + 1)) { $Closable[$items[$j].Text] } })
+        }
     }
 
     # 19. Программы
@@ -2222,6 +2313,7 @@ function Show-Answers($Sys, [string]$Prof, $Fl, $Ctx, $A) {
     $L += ('Фоновые загрузки Windows в игровом режиме: '+$A.GameDownloadPercent+'% (0 — не ограничивать)')
     $L += ('Автоотчёт после входа: ' + $yn[[bool]$A.AfterReportEnabled])
     $L += ('Закрытие программ игровым переключателем: ' + $(if (@($A.GameClose).Count) { $A.GameClose -join ', ' } else { 'ничего' }))
+    if (@($A.GameClose).Count -gt 0) { $L += ('Принудительное завершение при ручном запуске режима — ' + $yn[[bool]$A.GameForceClose]) }
     if ($blocks -contains 'programs') { $L += ('Выбранные утилиты: ' + (@($Programs | Where-Object { @($A.Progs) -contains $_.N } | ForEach-Object { $_.Title }) -join ', ')) }
     Write-Host '  ---------------------------- Проверь ответы ----------------------------' -ForegroundColor White
     foreach ($line in $L) { Write-Host ('    ' + $line) }
@@ -2240,7 +2332,7 @@ function Show-MaxWarning($Sys, $A) {
     Write-Host ''
     Write-Host '  Режим «Максимум» включит:' -ForegroundColor Yellow
     foreach ($x in $r) { Write-Host ('    · ' + $x) -ForegroundColor Yellow }
-    Write-Host '  Всё откатывается ярлыком отката. OneDrive и обновления не трогаю даже в максимуме.' -ForegroundColor DarkGray
+    Write-Host '  Настройки можно вернуть ярлыком отката. Удалённые файлы и программы не восстанавливаются.' -ForegroundColor DarkGray
 }
 
 # PLAYSIN BOOST 3.0 · playsin333
@@ -2641,26 +2733,7 @@ function Invoke-VideoTweaks($Sys, [string]$Prof, $Fl, $A) {
             Log OK 'Оптимизация оконных игр включена; результат зависит от игры и режима'
         } catch { Log ERR ('Оптимизация оконных игр: ' + $_.Exception.Message) }
     }
-    # Игры на дискретной видеокарте: ноутбук или ПК с двумя видеокартами
-    if ($Sys.HasDGpu -and ($Sys.IsLaptop -or $Sys.MultiGpu)) {
-        $exes = @(Get-GameExes)
-        if ($exes.Count -eq 0) { Log SKIP 'Игры на дискретной видеокарте: известных игр не нашёл' }
-        else {
-            $script:RegNote = 'игра на дискретной видеокарте'
-            $ok = 0
-            foreach ($e in $exes) {
-                $key='HKCU\Software\Microsoft\DirectX\UserGpuPreferences'
-                $old=Get-RegValue $key $e
-                $value=Get-GpuPreference ([string]$old.Value) 2
-                Set-Reg $key $e 'String' $value
-                $back=Get-RegValue $key $e
-                if (-not $back -or [string]$back.Value -cne $value) { throw ('Профиль GPU не прошёл проверку: '+$e) }
-                $ok++
-            }
-            $script:RegNote = ''
-            Log OK ('Игры на дискретной видеокарте: ' + $ok + ' (' + ((@($exes) | ForEach-Object { Split-Path -Leaf $_ }) -join ', ') + ')')
-        }
-    }
+    # Назначение GPU разрешено только списком из Select-GameProfiles.
     # MSI mode: только дискретная и только если сейчас выключен
     if ($Sys.Main -and [string]$Sys.Main.Pnp -match '^PCI\\') {
         $mk = 'HKLM\SYSTEM\CurrentControlSet\Enum\' + $Sys.Main.Pnp + '\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties'
@@ -2715,11 +2788,12 @@ function Invoke-Nvidia($Sys, $Fl, $A) {
         $set = @(Get-NvSettings ([bool]$Fl.Video) ([bool]$A.NvUltra))
         if ($A.FrameLimitOnly) { $set=@(,@('Frame Rate Limiter', 0x10835002, [int]$A.FrameLimit.Value)) }
         if (-not $A.FrameLimitOnly -and -not $A.ChangeQuality) { $set = @($set | Where-Object { $_[0] -match 'Power management|pre-rendered|Low Latency|Shader Cache' }) }
-        $nip = Join-Path $NvDir ($BR.Tag + ' BOOST.nip')
+        $nip = Join-Path $NvDir ($BR.Tag + ' BOOST-apply.nip')
         Write-NvNip $nip $set
         $tracked=Merge-NvSettings (ConvertFrom-NvState $State.NvSet) $set
         $State.NvSet = @($tracked | ForEach-Object { '' + $_[1] + '|' + $_[2] + '|' + $_[0] })
         Save-State
+        Write-NvNip (Join-Path $NvDir ($BR.Tag + ' BOOST.nip')) $tracked
         $res = Import-NvAndCheck $npi $nip $set
         if ($A.FrameLimitOnly) {
             if (-not $res.Checked -or $res.Bad.Count -gt 0) { Log ERR 'Лимит FPS NVIDIA записан, но подтвердить его в выгрузке не удалось';return 'err' }
@@ -2915,27 +2989,47 @@ function Invoke-ServiceTweaks($Sys, $A, $Ctx) {
 
 function Invoke-DefenderTweaks($Sys, $A, $Ctx) {
     Section 'Defender и обновления'
-    try {
-        $mp = Get-MpPreference -ErrorAction Stop
-        if ($null -eq $State.DefenderOld) { $State.DefenderOld = @{ ScanAvgCPULoadFactor = [int]$mp.ScanAvgCPULoadFactor; EnableLowCpuPriority = [bool]$mp.EnableLowCpuPriority }; Save-State }
-        Set-MpPreference -ScanAvgCPULoadFactor 25 -EnableLowCpuPriority $true -ErrorAction Stop
-        $mp2 = Get-MpPreference -ErrorAction Stop
-        if ([int]$mp2.ScanAvgCPULoadFactor -eq 25) { $State.DefenderSet = $true; Save-State; Log OK 'Defender: целевая средняя нагрузка плановой проверки 25%; это не жёсткий лимит CPU' }
-        else { Log SKIP 'Defender не принял настройку (защита от подделки или другой антивирус), защита работает как раньше' }
-    } catch { Log SKIP ('Defender не активен или недоступен: ' + $_.Exception.Message) }
-    if (@($A.DefExcl).Count -gt 0) {
-        $added = @()
+    try { $mp = Get-MpPreference -ErrorAction Stop }
+    catch {
+        if (@($A.DefExcl | Where-Object { $_ }).Count) { Log ERR ('Defender недоступен. Исключения не добавлены. ' + $_.Exception.Message); return }
+        Log SKIP ('Defender недоступен. ' + $_.Exception.Message)
+        $mp = $null
+    }
+    if ($mp) {
+        if ($null -eq $State.DefenderOld) {
+            $State.DefenderOld = @{ ScanAvgCPULoadFactor = [int]$mp.ScanAvgCPULoadFactor; EnableLowCpuPriority = [bool]$mp.EnableLowCpuPriority }
+            Save-State
+        }
+        try {
+            Set-MpPreference -ScanAvgCPULoadFactor 25 -EnableLowCpuPriority $true -ErrorAction Stop
+            $mp2 = Get-MpPreference -ErrorAction Stop
+            if ([int]$mp2.ScanAvgCPULoadFactor -eq 25 -and $mp2.EnableLowCpuPriority) {
+                $State.DefenderSet = $true
+                Save-State
+                Log OK 'Defender: целевая средняя нагрузка плановой проверки 25%. Фактическая нагрузка может быть выше.'
+            } else { Log SKIP 'Defender не подтвердил изменение нагрузки проверки.' }
+        } catch { Log ERR ('Не удалось подтвердить или сохранить настройки Defender. ' + $_.Exception.Message); return }
+    }
+    if (@($A.DefExcl | Where-Object { $_ }).Count -gt 0) {
+        if ($State.PendingDefExcl) { throw 'Есть незавершённое изменение исключений Defender. Сначала выполни откат.' }
         foreach ($d in $A.DefExcl) {
             try {
-                $have = @((Get-MpPreference -ErrorAction Stop).ExclusionPath)
-                if ($have -contains $d) { continue }
+                if (@((Get-MpPreference -ErrorAction Stop).ExclusionPath) -contains $d) { continue }
+                # Only absent paths enter the journal. Undo also sees interrupted attempts.
+                $State.PendingDefExcl = $d
+                try { Save-State } catch { $State.Remove('PendingDefExcl'); throw }
                 Add-MpPreference -ExclusionPath $d -ErrorAction Stop
-                $added += $d
-                Add-StateList 'DefExcl' $d
-            } catch {}
+                if (@((Get-MpPreference -ErrorAction Stop).ExclusionPath) -notcontains $d) {
+                    $State.Remove('PendingDefExcl')
+                    Save-State
+                    throw 'Папка не появилась в списке исключений.'
+                }
+                if (@($State.DefExcl) -notcontains $d) { $State.DefExcl = @($State.DefExcl | Where-Object { $_ }) + $d }
+                $State.Remove('PendingDefExcl')
+                Save-State
+                Log OK ('Подтверждено исключение Defender для папки ' + $d)
+            } catch { Log ERR ('Исключение Defender для ' + $d + ' не подтверждено. ' + $_.Exception.Message); return }
         }
-        if ($added.Count -gt 0) { Log OK ('Исключения Defender (только папки игр): ' + ($added -join '; ')) }
-        else { Log SKIP 'Исключения Defender: уже есть или Defender выключен другим антивирусом' }
     } else { Log SKIP 'Исключения Defender: не добавлял' }
     $au=Get-RegValue 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'AUOptions'
     if ($au -and [int]$au.Value -eq 4) {
@@ -3027,10 +3121,26 @@ function Invoke-MouseMonitor($Sys, $A) {
     if ($A.Monitor) {
         $rr = $Sys.Refresh
         try {
+            $live = Get-RefreshRate
+            if (-not $rr.DisplayId -or $rr.DisplayId -ne $live.DisplayId -or $rr.W -ne $live.W -or $rr.H -ne $live.H -or
+                $rr.Current -ne $live.Current -or $rr.Max -ne $live.Max) { throw 'Монитор или его режим изменился после подтверждения.' }
+            $original = $rr.Current
+            if ($State.Monitor) {
+                if ($State.Monitor.DisplayId -ne $rr.DisplayId -or $State.Monitor.W -ne $rr.W -or $State.Monitor.H -ne $rr.H) {
+                    throw 'Исходная копия относится к другому монитору или разрешению.'
+                }
+                $original = $State.Monitor.Old
+            }
+            $previous = $State.Monitor
+            $State.Monitor = @{ DisplayId=$rr.DisplayId; Old=$original; New=$rr.Max; W=$rr.W; H=$rr.H }
+            try { Save-State }
+            catch {
+                if ($previous) { $State.Monitor = $previous } else { $State.Remove('Monitor') }
+                throw
+            }
             if (Set-RefreshRate $rr.Max) {
-                $State.Monitor = @{ Old = $rr.Current; New = $rr.Max; W = $rr.W; H = $rr.H }; Save-State
                 $now = Get-RefreshRate
-                if ($now -and $now.Current -eq $rr.Max) { Log OK ('Частота монитора: ' + $rr.Current + ' > ' + $rr.Max + ' Гц') }
+                if ($now -and $now.DisplayId -eq $rr.DisplayId -and $now.Current -eq $rr.Max) { Log OK ('Частота монитора: ' + $rr.Current + ' > ' + $rr.Max + ' Гц') }
                 else { Log ERR ('Частота монитора: Windows приняла, но сейчас ' + $now.Current + ' Гц') }
             } else { Log ERR ('Частота монитора: Windows не дала поставить ' + $rr.Max + ' Гц (кабель или драйвер)') }
         } catch { Log ERR ('Частота монитора: ' + $_.Exception.Message) }
@@ -3064,25 +3174,113 @@ function Invoke-Programs($Sys, $A) {
     return $done
 }
 
-function Invoke-Cleanup {
-    Section 'Чистка временных файлов'
-    [int64]$freed = 0
-    foreach ($dir in @($env:TEMP, (Join-Path $env:SystemRoot 'Temp'), (Join-Path $env:SystemRoot 'SoftwareDistribution\Download'))) {
-        if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { continue }
-        foreach ($i in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
-            if ($env:P3_SELF.StartsWith($i.FullName, [StringComparison]::OrdinalIgnoreCase)) { continue }
-            [int64]$size = 0
-            try {
-                if ($i.PSIsContainer) { $size = [int64](Get-ChildItem -LiteralPath $i.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum }
-                else { $size = $i.Length }
-            } catch {}
-            try { Remove-Item -LiteralPath $i.FullName -Recurse -Force -ErrorAction Stop; $freed += $size } catch {}
-        }
+function Get-CleanupRoots {
+    # Never infer the contents of a directory from its name or from TEMP alone.
+    $local = [Environment]::GetFolderPath('LocalApplicationData')
+    if ($local -and $env:TEMP) {
+        try {
+            $expected = [IO.Path]::Combine($local, 'Temp')
+            if ([IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') -ieq $expected) { $expected }
+            else { Write-Host '  Нестандартная папка TEMP пропущена.' -ForegroundColor Yellow }
+        } catch { Write-Host '  Путь TEMP не распознан. Папка пропущена.' -ForegroundColor Yellow }
     }
-    Log OK ('TEMP и скачанные обновления: удалено ' + [math]::Round($freed / 1MB) + ' МБ (занятые файлы пропущены, это не откатывается)')
+    $windows = [Environment]::GetFolderPath('Windows')
+    if ($windows) {
+        [IO.Path]::Combine($windows, 'Temp')
+        # Never clear the update cache while its owners are running or inaccessible.
+        try {
+            $services = @(Get-Service -Name 'wuauserv','BITS','DoSvc' -ErrorAction Stop)
+            if ($services.Count -eq 3 -and @($services | Where-Object { $_.Status -ne 'Stopped' }).Count -eq 0) {
+                [IO.Path]::Combine($windows, 'SoftwareDistribution', 'Download')
+            }
+        } catch {}
+    }
 }
 
-# Подсказки: батник ничего не меняет, только пишет в итог
+function Test-CleanupDirectory([string]$Path) {
+    try {
+        if ($Path -notmatch '^[A-Za-z]:\\[^\\]' -or [IO.Path]::GetFullPath($Path) -ine $Path) { return $false }
+        $dir = [IO.DirectoryInfo]::new($Path)
+        if ([IO.DriveInfo]::new($dir.Root.FullName).DriveType -ne [IO.DriveType]::Fixed) { return $false }
+        while ($dir) {
+            if (-not $dir.Exists -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+            $dir = $dir.Parent
+        }
+        return $true
+    } catch { return $false }
+}
+
+function Get-CleanupPreview {
+    $cutoff = [datetime]::UtcNow.AddDays(-7)
+    foreach ($root in @(Get-CleanupRoots | Select-Object -Unique)) {
+        if (-not (Test-CleanupDirectory $root)) { continue }
+        $pending = New-Object 'Collections.Generic.Stack[string]'
+        $pending.Push($root)
+        $files = New-Object Collections.ArrayList
+        [long]$bytes = 0
+        while ($pending.Count) {
+            $dir = $pending.Pop()
+            if (-not (Test-CleanupDirectory $dir)) { continue }
+            foreach ($item in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+                if ($item.PSIsContainer) {
+                    if ($env:P3_SELF -and $env:P3_SELF.StartsWith(($item.FullName+'\'), [StringComparison]::OrdinalIgnoreCase)) { continue }
+                    $pending.Push($item.FullName)
+                    continue
+                }
+                if ($item.FullName -ieq $env:P3_SELF -or $item.LastWriteTimeUtc -ge $cutoff -or $item.CreationTimeUtc -ge $cutoff) { continue }
+                [void]$files.Add([pscustomobject]@{ Path=$item.FullName; Bytes=$item.Length; Created=$item.CreationTimeUtc; Modified=$item.LastWriteTimeUtc })
+                $bytes += $item.Length
+            }
+        }
+        [pscustomobject]@{ Root=$root; Files=$files; Bytes=$bytes; Cutoff=$cutoff }
+    }
+}
+
+function Confirm-Cleanup($Preview) {
+    Write-Host '  Удаление необратимо. Учитываются обычные файлы, созданные и изменённые более 7 суток назад.' -ForegroundColor Yellow
+    foreach ($group in $Preview) {
+        Write-Host ('  ' + $group.Root + ' — файлов ' + $group.Files.Count + ', ' + [math]::Round($group.Bytes/1MB, 2) + ' МБ')
+    }
+    Write-Host '  Остальные каталоги и файлы останутся на месте. Для просмотра списка введи СПИСОК.'
+    Write-Host '  Чтобы разрешить удаление, введи ОЧИСТИТЬ. Любой другой ответ отменит настройку.'
+    $answer = Read-Line
+    if ($answer -ceq 'СПИСОК') {
+        foreach ($group in $Preview) {
+            foreach ($file in $group.Files) {
+                Write-Host ('    ' + $file.Path + ' — ' + $file.Bytes + ' байт, изменён ' + $file.Modified.ToLocalTime().ToString('dd.MM.yyyy HH:mm'))
+            }
+        }
+        Write-Host '  Для подтверждения введи ОЧИСТИТЬ. Любой другой ответ отменит настройку.'
+        $answer = Read-Line
+    }
+    return ($answer -ceq 'ОЧИСТИТЬ')
+}
+
+function Invoke-Cleanup($Preview) {
+    Section 'Чистка временных файлов'
+    $allowed = @(Get-CleanupRoots)
+    [long]$freed = 0
+    $skipped = 0
+    foreach ($group in $Preview) {
+        if ($allowed -notcontains $group.Root -or -not (Test-CleanupDirectory $group.Root)) { $skipped += $group.Files.Count; continue }
+        foreach ($file in $group.Files) {
+            try {
+                $path = [IO.Path]::GetFullPath($file.Path)
+                if (-not $path.StartsWith(($group.Root+'\'), [StringComparison]::OrdinalIgnoreCase) -or $path -ieq $env:P3_SELF -or
+                    -not (Test-CleanupDirectory ([IO.Path]::GetDirectoryName($path)))) { $skipped++; continue }
+                $now = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+                if ($now.PSIsContainer -or ($now.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    $now.Length -ne $file.Bytes -or $now.LastWriteTimeUtc -ne $file.Modified -or $now.CreationTimeUtc -ne $file.Created -or
+                    $now.LastWriteTimeUtc -ge $group.Cutoff -or $now.CreationTimeUtc -ge $group.Cutoff) { $skipped++; continue }
+                Remove-Item -LiteralPath $path -ErrorAction Stop
+                $freed += $file.Bytes
+            } catch { $skipped++ }
+        }
+    }
+    Log OK ('Удалено ' + [math]::Round($freed / 1MB, 2) + ' МБ. Пропущено файлов ' + $skipped + '. Удаление не откатывается.')
+}
+
 function Get-Hints($Sys, [string]$Prof) {
     $h = @()
     Section 'Проверки и подсказки'
@@ -3145,6 +3343,15 @@ function Get-Hints($Sys, [string]$Prof) {
 #  набором. Нужна основному батнику и самопроверке
 # ---------------------------------------------------------------------
 $NvCode = @'
+function Write-NvNip([string]$Path, $Set) {
+    $xml = @('<?xml version="1.0" encoding="utf-16"?>', '<ArrayOfProfile>', '  <Profile>', '    <ProfileName>Base Profile</ProfileName>', '    <Executeables />', '    <Settings>')
+    foreach ($s in $Set) {
+        $xml += @('      <ProfileSetting>', ('        <SettingNameInfo>' + [Security.SecurityElement]::Escape([string]$s[0]) + '</SettingNameInfo>'), ('        <SettingID>' + [uint32]$s[1] + '</SettingID>'), ('        <SettingValue>' + [uint32]$s[2] + '</SettingValue>'), '        <ValueType>Dword</ValueType>', '      </ProfileSetting>')
+    }
+    $xml += @('    </Settings>', '  </Profile>', '</ArrayOfProfile>')
+    [IO.File]::WriteAllText($Path, ($xml -join "`r`n"), [Text.Encoding]::Unicode)
+}
+
 function Export-NvCustom([string]$Npi) {
     $dir = Split-Path -Parent $Npi
     foreach ($e in @(Get-ChildItem -LiteralPath $dir -Filter 'CustomProfiles_*.nip' -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $e.FullName -Force -ErrorAction SilentlyContinue }
@@ -3267,20 +3474,21 @@ function Start-GameDownloads($St, $Game) {
 }
 function Restore-GameDownloads($Game) {
     $item=$Game.DownloadPolicy
-    if (-not $item) { return }
+    if (-not $item) { return 'Ограничение загрузок не применялось.' }
     # Never accept arbitrary registry paths from a stale/corrupt recovery journal.
     $path='HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
     $name='DOPercentageMaxBackgroundBandwidth'
     if ($item.Path -cne $path -or $item.Name -notin @('DOPercentageMaxBackgroundBandwidth','PercentageMaxBackgroundBandwidth') -or [int]$item.Applied -lt 1 -or [int]$item.Applied -gt 100) { throw 'Повреждена запись возврата лимита загрузок' }
     $name=[string]$item.Name
     $cur=Get-RegValue $path $name
-    if (-not $cur) { return }
-    if ($cur.Kind -ne 'DWord' -or [int64]$cur.Value -ne [int64]$item.Applied) { Write-Host '   Лимит загрузок изменён после BOOST; сохраняю новое значение'; return }
+    if (-not $cur) { return 'Временный лимит загрузок уже снят.' }
+    if ($cur.Kind -ne 'DWord' -or [int64]$cur.Value -ne [int64]$item.Applied) { return 'Лимит загрузок менялся вручную. Новое значение сохранено.' }
     if ($item.Existed) { Set-RawReg $path $name ([string]$item.Kind) $item.Value }
     else { Remove-RawReg $path $name }
     $back=Get-RegValue $path $name
     if (-not $item.Existed -and $back) { throw 'Не удалось убрать временный лимит загрузок; запись восстановления сохранена' }
     if ($item.Existed -and (-not $back -or (Format-RegData $back.Kind $back.Value) -cne (Format-RegData ([string]$item.Kind) $item.Value))) { throw 'Не удалось вернуть прежний лимит загрузок; запись восстановления сохранена' }
+    return 'Прежние параметры загрузок восстановлены.'
 }
 function Get-GamePowerScheme($St) {
     $present=$false
@@ -3289,19 +3497,30 @@ function Get-GamePowerScheme($St) {
     if ($present -and -not [bool]$St.GamePowerEnabled) { return '' }
     return [string]$St.GameScheme
 }
-function Game-Off($St) {
+function Game-Off($St, $Report=$null) {
     if (-not (Test-Path -LiteralPath $GameFile)) { return $false }
     $g = Read-Json $GameFile
     if (-not $g -or -not $g.PSObject.Properties['OldScheme']) {throw 'Журнал игрового режима повреждён; файл сохранён для восстановления'}
-    Restore-GameDownloads $g
+    $downloads = Restore-GameDownloads $g
+    $power = 'Игровая схема не использовалась.'
     $game = [string]$St.GameScheme
     if ($g.PSObject.Properties['GameScheme']) {$game=[string]$g.GameScheme}
-    if ($game -and (Get-ActiveScheme) -eq $game) {
+    if ($game) {
+        $active = Get-ActiveScheme
+        if (-not $active) { throw 'Не удалось прочитать текущую схему питания. Журнал сохранён, повтори восстановление.' }
+        $power = if ($active -eq $g.OldScheme) { 'Исходная схема питания активна.' } else { 'Выбранная вручную схема питания сохранена.' }
+    }
+    if ($game -and $active -eq $game) {
         $to = [string]$g.OldScheme
         if (-not (Test-SchemeExists $to)) { $to = [string]$St.NewScheme }
         if (-not $to -or -not (Test-SchemeExists $to)) { throw 'Не найдена схема для возврата; состояние игрового режима сохранено' }
         $r = Invoke-Native 'powercfg.exe' @('/setactive', $to)
         if ($r.Code -ne 0 -or (Get-ActiveScheme) -ne $to) { throw 'Не удалось вернуть питание; состояние игрового режима сохранено для повторной попытки' }
+        $power = if ($to -eq $g.OldScheme) { 'Исходная схема питания восстановлена.' } else { 'Исходная схема недоступна. Включена повседневная схема BOOST.' }
+    }
+    if ($null -ne $Report) {
+        $Report.Detail = $power + ' ' + $downloads
+        $Report.GamePath = [string]$g.GamePath
     }
     Remove-Item -LiteralPath $GameFile -Force -ErrorAction Stop
     return $true
@@ -3433,8 +3652,8 @@ function Get-PowerAcAny([string]$Scheme, [string]$Sub, [string]$Setting) {
 function Test-OnAc {
     try {
         Add-Type -AssemblyName System.Windows.Forms
-        return ([string][Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -ne 'Offline')
-    } catch { return $true }
+        return ([string][Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Online')
+    } catch { return $false }
 }
 
 function New-RollbackLink {
@@ -3654,10 +3873,16 @@ function Undo-Misc($St) {
         try { Set-MpPreference -ScanAvgCPULoadFactor ([int]$St.DefenderOld.ScanAvgCPULoadFactor) -EnableLowCpuPriority ([bool]$St.DefenderOld.EnableLowCpuPriority) -ErrorAction Stop; Log OK 'Defender: нагрузка проверки как была' }
         catch { Log ERR ('Defender сейчас недоступен: ' + $_.Exception.Message) }
     }
-    $ex = @($St.DefExcl | Where-Object { $_ })
+    $ex = @((@($St.DefExcl) + @($St.PendingDefExcl)) | Where-Object { $_ } | Select-Object -Unique)
     if ($ex.Count -gt 0) {
-        try { Remove-MpPreference -ExclusionPath $ex -ErrorAction Stop; Log OK ('Наши исключения Defender убраны (' + $ex.Count + '), чужие не трогал') }
-        catch { Log ERR ('Исключения Defender: ' + $_.Exception.Message) }
+        try {
+            $current = @((Get-MpPreference -ErrorAction Stop).ExclusionPath)
+            $remove = @($ex | Where-Object { $current -contains $_ })
+            if ($remove.Count) { Remove-MpPreference -ExclusionPath $remove -ErrorAction Stop }
+            $after = @((Get-MpPreference -ErrorAction Stop).ExclusionPath)
+            if (@($ex | Where-Object { $after -contains $_ }).Count) { throw 'Остались исключения из списка BOOST.' }
+            Log OK ('Убраны исключения Defender, добавленные BOOST. Всего ' + $remove.Count)
+        } catch { Log ERR ('Исключения Defender: ' + $_.Exception.Message) }
     }
     Undo-MemoryCompression $St
     if ($St.ClassicMenu) {
@@ -3690,8 +3915,14 @@ function Undo-Misc($St) {
     if ($St.Monitor) {
         try {
             $rr = Get-RefreshRate
-            if ($rr -and $rr.Current -eq [int]$St.Monitor.New -and $rr.W -eq [int]$St.Monitor.W -and $rr.H -eq [int]$St.Monitor.H) {
-                if (Set-RefreshRate ([int]$St.Monitor.Old)) { Log OK ('Частота монитора как была: ' + $St.Monitor.Old + ' Гц') } else { Log ERR 'Частота монитора: Windows не приняла' }
+            if (-not $rr -or ($St.Monitor.DisplayId -and $rr.DisplayId -ne $St.Monitor.DisplayId)) {
+                Log ERR 'Исходный монитор недоступен. Подключи его как основной и повтори откат.'
+            } elseif ($rr.Current -eq [int]$St.Monitor.New -and $rr.W -eq [int]$St.Monitor.W -and $rr.H -eq [int]$St.Monitor.H) {
+                if (-not $St.Monitor.DisplayId -and -not (Ask 'Вернуть частоту основного монитора из прежней версии BOOST?' 'В копии нет идентификатора дисплея. Подтверди, что подключён тот же монитор.' 'Вернуть' 'Оставить' 2)) {
+                    Log SKIP 'Частота оставлена по твоему выбору.'
+                } elseif ((Set-RefreshRate ([int]$St.Monitor.Old)) -and (Get-RefreshRate).Current -eq [int]$St.Monitor.Old) {
+                    Log OK ('Частота монитора как была: ' + $St.Monitor.Old + ' Гц')
+                } else { Log ERR 'Не удалось подтвердить исходную частоту монитора.' }
             } else { Log SKIP 'Частоту монитора с тех пор меняли, оставляю как есть' }
         } catch { Log ERR ('Частота монитора: ' + $_.Exception.Message) }
     }
@@ -3717,7 +3948,7 @@ function Main {
     if (-not (Test-Admin)) { Request-Admin; return 3 }
     Set-NoQuickEdit
     Show-Head 'ОТКАТ'
-    $St = Read-Json $StateFile
+    $St = Read-BoostState
     if (-not $St -and (Test-Path -LiteralPath $RegFile)) { throw 'Файл состояния отсутствует. Проверь state.json и его .bak.' }
     if (-not $St -or $St.RolledBack) {
         Write-Host ''
@@ -3729,10 +3960,10 @@ function Main {
     Write-Host ('  Вернёт Windows как было до ' + $BR.Pack + ': каждое значение из бэкапа, службы, задачи,') -ForegroundColor White
     Write-Host '  питание, загрузчик, профиль видеокарты, игровой режим и самопроверку.' -ForegroundColor White
     Write-Host '  Программы из меню и удалённые приложения не возвращает, об этом будет в логе.' -ForegroundColor DarkGray
-    if (-not (Ask 'Откатываем?' '' 'Откатить' 'Отмена' 1)) { return 2 }
+    if (-not (Ask 'Откатываем?' '' 'Откатить' 'Отмена' 2)) { return 2 }
 
     Enter-BoostLock
-    $St = Read-Json $StateFile
+    $St = Read-BoostState
     if (-not $St) { throw 'Файл состояния недоступен.' }
     if ($St.RolledBack) { Write-Host '  Откат уже выполнен.'; return 0 }
     $Rg = Read-RegistryBackup
@@ -3743,7 +3974,7 @@ function Main {
         Start-Sleep -Seconds 3
     }
     try {
-        $names = @($TaskGame,$TaskReset,$TaskAfter)
+        $names = @($TaskGame,$TaskAuto,$TaskReset,$TaskAfter)
         foreach ($task in @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object { $names -contains $_.TaskName })) {
             Unregister-ScheduledTask -TaskPath '\' -TaskName $task.TaskName -Confirm:$false -ErrorAction Stop
         }
@@ -3776,18 +4007,20 @@ function Main {
         Set-StateProp $St 'RolledBack' $true
         Set-StateProp $St 'RolledBackAt' (Get-Date).ToString('o')
         Save-StateObj $St
+        Add-BoostHistory 'system' 'Выполнен откат' 'Исходные значения отслеживаемых параметров восстановлены.'
         Remove-Item -LiteralPath (Join-Path $Desktop ($RollbackName + '.lnk')) -Force -ErrorAction SilentlyContinue
         Write-LogFile ('Откат готов, ошибок нет. Папка ' + $P3Root + ' с логом осталась.')
         Write-Host ''
         Write-Host '  Откат готов, ошибок нет.' -ForegroundColor Green
     } else {
+        Add-BoostHistory 'system' 'Неполный откат' ('Ошибок в журнале · '+$Count.ERR) '' 'error'
         Write-LogFile ('Откат прошёл с ошибками: ' + $Count.ERR + '. Ярлык отката оставлен, можно запустить ещё раз.')
         Write-Host ''
         Write-Host ('  Откат прошёл, ошибок: ' + $Count.ERR + '. Ярлык отката оставлен, его можно запустить ещё раз.') -ForegroundColor Yellow
         Write-Host '  Если не поможет: точка восстановления BOOST (Панель управления > Восстановление).' -ForegroundColor DarkGray
     }
     Write-LogFile $BR.Title
-    if (Ask 'Перезагрузить компьютер сейчас?' 'Нужно, чтобы всё вернулось.' 'Перезагрузить сейчас' 'Позже' 1) {
+    if (Ask 'Перезагрузить компьютер сейчас?' 'Нужно, чтобы всё вернулось.' 'Перезагрузить сейчас' 'Позже' 2) {
         [void](Invoke-Native 'shutdown.exe' @('/r', '/t', '10'))
         Write-Host ''
         Write-Host '   Перезагрузка через 10 секунд...' -ForegroundColor Yellow
@@ -3815,35 +4048,108 @@ Exit-BoostLock
 $GameBody = @'
 # BOOST_GAME_OPTIONS_V1
 # BOOST_GAME_OPTIONS_V2
-$NotGames = '^(RiotClient|EpicGamesLauncher|EpicWebHelper|steam|steamwebhelper|steamservice|CrashReportClient|UnrealCEFSubProcess|vgtray|vgc|EasyAntiCheat|EasyAntiCheat_EOS|BEService|Battle\.net|Agent|UnityCrashHandler\d*)$'
+# BOOST_AUTO_V1
+function ConvertTo-GamePath($Value) {
+    if ($Value -isnot [string] -or $Value -notmatch '^(?:[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+\\).+\.exe$') { return '' }
+    try { return [IO.Path]::GetFullPath($Value) } catch { return '' }
+}
 
-function Get-GameProcs($St) {
+function Get-GameLibrary($St) {
+    $paths = @($St.GameProfiles | ForEach-Object { ConvertTo-GamePath $_.Path })
+    try {
+        $library = Join-Path $env:LOCALAPPDATA 'playsin boost\library.json'
+        if ([IO.File]::Exists($library) -and (Get-Item -LiteralPath $library).Length -le 1MB) {
+            $raw = [IO.File]::ReadAllText($library,[Text.Encoding]::UTF8)
+            if ($raw.TrimStart().StartsWith('[')) {
+                $entries = ConvertFrom-Json -InputObject $raw
+                $paths += @(foreach ($entry in $entries) { ConvertTo-GamePath $entry })
+            }
+        }
+    } catch { Write-GameLog 'Не удалось прочитать библиотеку игр приложения.' }
+    return @($paths | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Receive-AutoGameRequest {
+    # Take the immutable request once. Never open or run the supplied executable.
+    $source = Join-Path $P3Root 'auto-request.json'
+    $claimed = Join-Path $P3Root ('auto-claimed-' + [guid]::NewGuid().ToString('N') + '.json')
+    [IO.File]::Move($source,$claimed)
+    try {
+        $file = Get-Item -LiteralPath $claimed -Force
+        $age = ([DateTime]::UtcNow - $file.LastWriteTimeUtc).TotalSeconds
+        if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 64KB -or $age -lt 0 -or $age -ge 60) { throw 'Запрос игрового режима устарел или повреждён.' }
+        $raw = [IO.File]::ReadAllText($claimed,[Text.Encoding]::UTF8)
+        if (-not $raw.TrimStart().StartsWith('{')) { throw 'Ожидался запрос игрового режима.' }
+        $request = ConvertFrom-Json -InputObject $raw
+        if ($request.Schema -isnot [int] -and $request.Schema -isnot [long] -or $request.Schema -ne 1 -or
+            $request.Power -isnot [bool] -or $request.Downloads -isnot [bool] -or $request.Close -isnot [bool]) {
+            throw 'Неверные параметры автоматического игрового режима.'
+        }
+        $request.Path = ConvertTo-GamePath $request.Path
+        if (-not $request.Path) { throw 'Не указан полный путь к игре.' }
+        return $request
+    } finally { [IO.File]::Delete($claimed) }
+}
+
+function Get-GameProcs($St, [string]$AutoPath='', $Library=@()) {
     $names = @($St.GameProcs | Where-Object { $_ } | ForEach-Object { ([string]$_) -replace '\.exe$', '' })
     $roots = @($St.GameRoots | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\') + '\' })
-    $hits = @()
+    $ignore = '^(RiotClient.*|EpicGamesLauncher|EpicWebHelper|steam|steamwebhelper|steamservice|CrashReportClient|UnrealCEFSubProcess|vgtray|vgc|EasyAntiCheat|EasyAntiCheat_EOS|BEService|Battle\.net|Agent|UnityCrashHandler\d*|wallpaper(?:32|64)?|wallpaper_engine|webwallpaper32|ui32)$'
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $target = [IO.Path]::GetFileNameWithoutExtension($AutoPath)
+    $known = @($Library | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
     foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
-        $n = $p.ProcessName
-        if ($n -match $NotGames) { continue }
-        if ($names -contains $n -or $n -like 'FiveM*') { $hits += $p; continue }
-        if ($roots.Count -eq 0) { continue }
-        $path = $null
-        try { $path = $p.Path } catch {}
-        if (-not $path) { continue }
-        foreach ($r in $roots) { if ($path.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) { $hits += $p; break } }
+        try {
+            if ($null -ne $p.SessionId -and $p.SessionId -ne $session) { continue }
+            $n = [string]$p.ProcessName
+            if ($AutoPath) {
+                if ($n -ieq $target -and [string]::Equals($p.Path,$AutoPath,[StringComparison]::OrdinalIgnoreCase)) { $p }
+                continue
+            }
+            if ($known -contains $n -and $Library -contains $p.Path) { $p; continue }
+            if ($n -match $ignore -or $n -in @('java','javaw') -or $known -contains $n) { continue }
+            if ($names -contains $n -or $n -like 'FiveM*') { $p; continue }
+            if (-not $roots.Count -or [long]$p.MainWindowHandle -eq 0) { continue }
+            $path = $p.Path
+            if (-not $path -or $path -match '\\wallpaper_engine\\') { continue }
+            foreach ($r in $roots) { if ($path.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) { $p; break } }
+        } catch { continue } # Process closed or Windows denied access to its path.
     }
-    return $hits
+}
+
+function Get-AutoGameOptions($St,$Request) {
+    # Build a restricted copy of the saved settings. The request can only opt out.
+    $options = @{ GameForceClose=$false; GamePurge=$false; GameClose=@(); GameScheme=''; GameDownloadPercent=0; NewScheme=$St.NewScheme }
+    if ($Request.Power) { $options.GameScheme = Get-GamePowerScheme $St }
+    if ($Request.Downloads -and [int]$St.GameDownloadPercent -eq 10) { $options.GameDownloadPercent = 10 }
+    if ($Request.Close) { $options.GameClose = @($St.GameClose | Where-Object { $_ }) }
+    return $options
+}
+
+function Save-ObservedGame($Process) {
+    $g = Read-Json $GameFile
+    if (-not $g -or -not $g.PSObject.Properties['OldScheme']) { throw 'Журнал игрового режима недоступен.' }
+    $path = ''
+    try { $path = [string]$Process.Path } catch {}
+    Set-StateProp $g 'GamePath' $path
+    Set-StateProp $g 'ProcessId' ([int]$Process.Id)
+    Set-StateProp $g 'ProcessName' ([string]$Process.ProcessName)
+    Write-JsonAtomic $GameFile $g
+    Write-GameLog ('Игра ' + $g.ProcessName + ', PID ' + $g.ProcessId)
 }
 
 function Test-Islc {
     return (@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like '*standby list cleaner*' -or $_.ProcessName -like 'ISLC*' }).Count -gt 0)
 }
 
-function Game-On($St) {
+function Game-On($St, [string]$AutoPath='', $Process=$null) {
     # Состояние пишем ДО изменений: окно закроют крестиком, следующий клик всё вернёт
     $game=Get-GamePowerScheme $St
     $before = Get-ActiveScheme
     if ($game -and -not $before) { throw 'Не определена исходная схема питания; игровой режим не запущен' }
-    $g = [ordered]@{ Sign = $BR.Sign; On = $true; At = (Get-Date).ToString('o'); OldScheme = $before; GameScheme=$game }
+    $g = [ordered]@{ Sign = $BR.Sign; On = $true; At = (Get-Date).ToString('o'); OldScheme = $before; GameScheme=$game
+        GamePath=$AutoPath; ProcessId=[int]$Process.Id; ProcessName=[string]$Process.ProcessName }
+    if ($AutoPath) { $g.AutoPath = $AutoPath }
     Write-JsonAtomic $GameFile $g
     Start-GameDownloads $St $g
     if ($St.RtssFrameLimit -and [uint32]$St.RtssFrameLimit.New -gt 0 -and $St.FrameLimit.Backend -eq 'RTSS' -and -not (Get-Process -Name RTSS -ErrorAction SilentlyContinue)) {
@@ -3852,10 +4158,11 @@ function Game-On($St) {
     }
     $close = @($St.GameClose | Where-Object { $_ })
     if ($close.Count -gt 0) {
-        $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $close -contains $_.ProcessName })
+        $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $close -contains $_.ProcessName -and ($null -eq $_.SessionId -or $_.SessionId -eq $session) })
         foreach ($p in $procs) { try { [void]$p.CloseMainWindow() } catch {} }
         if ($procs.Count -gt 0) { Start-Sleep -Seconds 3 }
-        foreach ($p in $procs) { try { if ($St.GameForceClose -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction Stop } } catch {} }
+        foreach ($p in $procs) { try { if (-not $AutoPath -and $St.GameForceClose -is [bool] -and $St.GameForceClose -and -not $p.HasExited) { Stop-Process -InputObject $p -Force -ErrorAction Stop } } catch {} }
         $names = @($procs | ForEach-Object { $_.ProcessName } | Select-Object -Unique)
         if ($names.Count -gt 0) { Write-Host ('   Запрошено закрытие: ' + ($names -join ', ') + '; принудительное: ' + [bool]$St.GameForceClose) -ForegroundColor Green }
         else { Write-Host '   Из списка «что закрывать» ничего не запущено' -ForegroundColor DarkGray }
@@ -3863,6 +4170,7 @@ function Game-On($St) {
     if ($game -and (Test-SchemeExists $game) -and (Test-OnAc)) {
         $r = Invoke-Native 'powercfg.exe' @('/setactive', $game)
         if ($r.Code -eq 0) {
+            if ((Get-ActiveScheme) -ne $game) { throw 'Не удалось проверить включение игровой схемы.' }
             if (Test-OnAc) { Write-Host '   Игровая схема питания включена' -ForegroundColor Green }
             else {
                 $back=Invoke-Native 'powercfg.exe' @('/setactive', [string]$g.OldScheme)
@@ -3877,10 +4185,19 @@ function Game-On($St) {
     else { Write-Host '   Пока идёт игра, память чистится, когда её мало' -ForegroundColor Green }
 }
 
-function Watch-Game($St) {
+function Watch-Game($St, [string]$AutoPath='', [int]$FirstId=0) {
     $purge = ($St.GamePurge -and [double]$St.RamGB -gt 0 -and [double]$St.RamGB -le 16)
     $last = (Get-Date).AddMinutes(-5)
-    $seen = $false
+    $seen = [bool]$AutoPath
+    $tracking = $FirstId
+    $library = @()
+    $interval = 2
+    $missing = 2
+    if (-not $AutoPath) {
+        $library = @(Get-GameLibrary $St)
+        $interval = 5
+        $missing = 6
+    }
     $gone = 0
     $purges = 0
     $tick = 0
@@ -3893,20 +4210,26 @@ function Watch-Game($St) {
                 if ([string]$k.KeyChar -eq '1') { return 'кнопкой в окне' }
             }
         } catch {}
-        if ($tick % 5 -eq 0) {
-            if ((Get-GamePowerScheme $St) -and (Get-ActiveScheme) -eq (Get-GamePowerScheme $St) -and -not (Test-OnAc)) {
-                $saved = Read-Json $GameFile
-                if ($saved.OldScheme -and (Test-SchemeExists ([string]$saved.OldScheme))) {
+        if ($tick % $interval -eq 0) {
+            $scheme = Get-GamePowerScheme $St
+            if ($scheme -and -not (Test-OnAc)) {
+                $active = Get-ActiveScheme
+                if (-not $active) { throw 'Не удалось прочитать схему питания после отключения сети.' }
+                if ($active -eq $scheme) {
+                    $saved = Read-Json $GameFile
+                    if (-not $saved.OldScheme -or -not (Test-SchemeExists ([string]$saved.OldScheme))) { throw 'Исходная схема питания недоступна.' }
                     $r = Invoke-Native 'powercfg.exe' @('/setactive', ([string]$saved.OldScheme))
                     if ($r.Code -ne 0 -or (Get-ActiveScheme) -ne [string]$saved.OldScheme) { throw 'Не удалось вернуть питание после отключения сети' }
+                    Write-GameLog 'Переход на батарею. Исходная схема питания возвращена.'
                 }
             }
-            $games = @(Get-GameProcs $St)
+            $games = @(Get-GameProcs $St $AutoPath $library)
             if ($games.Count -gt 0) {
-                if (-not $seen) {
+                if (-not $seen -or $games.Id -notcontains $tracking) {
                     $seen = $true
+                    $tracking = [int]$games[0].Id
                     Write-Host ('   ' + (Get-Date -Format 'HH:mm') + '  Игра запущена: ' + $games[0].ProcessName) -ForegroundColor Green
-                    Write-GameLog ('Игра: ' + $games[0].ProcessName)
+                    Save-ObservedGame $games[0]
                 }
                 $gone = 0
                 if ($purge -and -not (Test-Islc)) {
@@ -3921,83 +4244,114 @@ function Watch-Game($St) {
                 }
             } elseif ($seen) {
                 $gone++
-                if ($gone -ge 6) { return 'сам: игру закрыли' }
-            }
+                if ($gone -ge $missing) { return 'после выхода из игры' }
+            } elseif ($tick -ge 600) { return 'через 10 минут ожидания запуска игры' }
         }
         Start-Sleep -Seconds 1
         $tick++
     }
 }
 
+function Restore-InterruptedGame($St) {
+    if (-not (Test-Path -LiteralPath $GameFile)) { return $false }
+    if (-not $St) { throw 'Нет состояния BOOST. Журнал игрового режима сохранён.' }
+    $report = @{}
+    [void](Game-Off $St $report)
+    Remove-Item -LiteralPath $GameFlag -Force -ErrorAction SilentlyContinue
+    Write-GameLog ('Прерванный сеанс завершён. ' + $report.Detail)
+    Add-BoostHistory 'game' 'Прерванный сеанс завершён' $report.Detail $report.GamePath
+    Write-Host '  Восстановление завершено. Игровой режим остался выключенным.' -ForegroundColor Green
+    return $true
+}
+
+function Start-GameSession($Request) {
+    Enter-BoostLock
+    $st = Read-BoostState
+    if (Restore-InterruptedGame $st) { return 0 }
+    if (-not $st -or $st.RolledBack) {
+        Write-Host '  Нет активной установки BOOST. Игровой режим недоступен.' -ForegroundColor Yellow
+        return 2
+    }
+    $path = ''
+    $process = $null
+    if ($Request) {
+        $path = $Request.Path
+        $process = Get-GameProcs $st $path | Select-Object -First 1
+        if (-not $process) { throw 'Запущенная игра по указанному пути не найдена.' }
+        $st = Get-AutoGameOptions $st $Request
+    }
+    Remove-Item -LiteralPath $GameFlag -Force -ErrorAction SilentlyContinue
+    try {
+        Game-On $st $path $process
+        if ($Request) {
+            Write-GameLog ('Автоматически включён для ' + $process.ProcessName + ', PID ' + $process.Id)
+        } else {
+            Write-GameLog 'Включён вручную. Ожидание запуска игры до 10 минут.'
+            Show-Head 'ИГРОВОЙ РЕЖИМ'
+            Write-Host '  Игровой режим включён. Запусти игру в течение 10 минут.' -ForegroundColor Green
+            Write-Host '  После выхода из игры режим выключится автоматически.'
+            Write-Host ('  Чтобы выключить раньше, открой ярлык «' + $GameName + '» ещё раз или нажми [1].') -ForegroundColor Cyan
+            Clear-Keys
+            Start-Sleep -Seconds 4
+            try { [P3Con]::Minimize() } catch {}
+        }
+        $how = Watch-Game $st $path ([int]$process.Id)
+    } finally {
+        $report = @{}
+        if (Test-Path -LiteralPath $GameFile) { [void](Game-Off $st $report) }
+        elseif ($how) { throw 'Журнал игрового режима исчез. Возврат настроек не подтверждён.' }
+    }
+    Write-GameLog ('Выключен ' + $how + '. ' + $report.Detail)
+    Add-BoostHistory 'game' ('Игровой режим выключен ' + $how) $report.Detail $report.GamePath
+    Write-Host ('  Игровой режим выключен ' + $how + '.') -ForegroundColor Green
+    return 0
+}
+
 function Main {
-    $St = Read-Json $StateFile
-    # Вход в Windows: режим остался «включён» после перезагрузки, значит он выключен, схема обычная
     if ($env:P3_ARG -eq 'reset') {
+        if (-not (Test-Path -LiteralPath $GameFile)) { return 0 }
         Enter-BoostLock
-        if ($St -and (Test-Path -LiteralPath $GameFile)) { [void](Game-Off $St); Write-GameLog 'Вход в Windows: режим остался включённым, выключил, схема обычная' }
-        Remove-Item -LiteralPath $GameFlag -Force -ErrorAction SilentlyContinue
+        [void](Restore-InterruptedGame (Read-BoostState))
         return 0
     }
-    if (-not (Test-Admin)) { Request-Admin; return 3 }
-    Set-NoQuickEdit
-    if (-not $St -or $St.RolledBack) {
-        Show-Head 'ИГРОВОЙ РЕЖИМ'
-        Write-Host ''
-        Write-Host '  BOOST откатан, игровой режим не работает.' -ForegroundColor Yellow
-        Start-Sleep -Seconds 4
-        return 0
+    $request = $null
+    if ($env:P3_ARG -eq 'auto') { $request = Receive-AutoGameRequest }
+    if (-not (Test-Admin)) {
+        if ($request) { throw 'Не удалось запустить задачу игрового режима.' }
+        Request-Admin
+        return 3
     }
-    # Одно окно за раз. Окно уже есть: этот клик выключает режим
+    if (-not $request) { Set-NoQuickEdit }
     $mx = New-Object System.Threading.Mutex($false, ('Local\' + $BR.Tag + '_GAME'))
     $own = $false
-    try { $own = $mx.WaitOne(0) } catch { $own = $true }
-    if (-not $own) {
+    try {
+        try { $own = $mx.WaitOne(0) } catch [Threading.AbandonedMutexException] { $own = $true }
+        if ($own) { return (Start-GameSession $request) }
+        if ($request) { return 0 } # A second auto request must never toggle an active session.
         Show-Head 'ИГРОВОЙ РЕЖИМ'
-        try { [IO.File]::WriteAllText($GameFlag, 'off') } catch {}
+        [IO.File]::WriteAllText($GameFlag, 'off')
         $t = 0
-        while ((Test-Path -LiteralPath $GameFlag) -and $t -lt 10) { Start-Sleep -Seconds 1; $t++ }
-        Write-Host ''
-        if (-not (Test-Path -LiteralPath $GameFlag)) { Write-Host '  Игровой режим выключен.' -ForegroundColor Green }
-        else {
-            Remove-Item -LiteralPath $GameFlag -Force -ErrorAction SilentlyContinue
-            Write-Host '  Окно игрового режима не ответило: разверни его на панели задач и нажми [1].' -ForegroundColor Yellow
+        while (((Test-Path -LiteralPath $GameFlag) -or (Test-Path -LiteralPath $GameFile)) -and $t -lt 12) { Start-Sleep -Seconds 1; $t++ }
+        if (-not (Test-Path -LiteralPath $GameFile) -and -not (Test-Path -LiteralPath $GameFlag)) {
+            Write-Host '  Игровой режим выключен.' -ForegroundColor Green
+        } else {
+            Write-Host '  Выключение пока не подтверждено. Проверь журнал игрового режима.' -ForegroundColor Yellow
         }
         Start-Sleep -Seconds 2
         return 0
+    } finally {
+        if ($own) { $mx.ReleaseMutex() }
+        $mx.Dispose()
     }
-    Enter-BoostLock
-    if (Test-Path -LiteralPath $GameFile) { [void](Game-Off $St); Write-GameLog 'Прошлое окно закрыли крестиком: вернул как было' }
-    Show-Head 'ИГРОВОЙ РЕЖИМ'
-    Write-Host ''
-    Game-On $St
-    Write-GameLog 'Включён'
-    Write-Host ''
-    Write-Host '  ==================================================================' -ForegroundColor Green
-    Write-Host '     ИГРОВОЙ РЕЖИМ ВКЛЮЧЁН. Запускай игру.' -ForegroundColor Green
-    Write-Host '  ==================================================================' -ForegroundColor Green
-    Write-Host '  Окно свернётся и будет следить за игрой. Закроешь игру, режим выключится сам.' -ForegroundColor White
-    Write-Host ('  Выключить раньше: ещё раз ярлык «' + $GameName + '» или [1] в этом окне.') -ForegroundColor White
-    Write-Host '     [1] Выключить игровой режим' -ForegroundColor Cyan
-    Clear-Keys
-    Start-Sleep -Seconds 4
-    try { [P3Con]::Minimize() } catch {}
-    $how = Watch-Game $St
-    [void](Game-Off $St)
-    Write-GameLog ('Выключен ' + $how)
-    Write-Host ''
-    Write-Host '  Игровой режим выключен, всё как было.' -ForegroundColor Green
-    Start-Sleep -Seconds 2
-    try { $mx.ReleaseMutex() } catch {}
-    return 0
 }
 
 $code = 1
 try { $code = Main | Select-Object -Last 1 }
 catch {
     Write-Host ('  Ошибка: ' + $_.Exception.Message) -ForegroundColor Red
-    try { if ($script:BoostLock) { $s = Read-Json $StateFile; if ($s) { [void](Game-Off $s) } } } catch {}
     Write-GameLog ('Ошибка: ' + $_.Exception.Message)
-    Start-Sleep -Seconds 5
+    Add-BoostHistory 'game' 'Ошибка игрового режима' $_.Exception.Message '' 'error'
+    if ($env:P3_ARG -notin @('auto','reset')) { Start-Sleep -Seconds 5 }
 }
 Exit-BoostLock
 [Environment]::Exit([int]$code)
@@ -4205,7 +4559,9 @@ function Check-Monitor($St) {
     Section 'Монитор'
     try {
         $rr = Get-RefreshRate
-        if (-not $rr) { return }
+        if (-not $rr -or -not $St.Monitor.DisplayId -or $rr.DisplayId -ne $St.Monitor.DisplayId) {
+            Add-Check 'kept'; Log INFO 'Не удалось подтвердить исходный монитор. Частота сохранена.'; return
+        }
         $want = [int]$St.Monitor.New
         if ($rr.W -ne [int]$St.Monitor.W -or $rr.H -ne [int]$St.Monitor.H) { Add-Check 'kept'; Log INFO ('Разрешение с тех пор сменили (' + $rr.Res + '), частоту не трогаю: сейчас ' + $rr.Current + ' Гц'); return }
         if ($rr.Current -eq $want) { Add-Check 'ok'; Log OK ('Частота монитора ' + $want + ' Гц'); return }
@@ -4220,17 +4576,20 @@ function Check-Nvidia($St) {
     Section 'Профиль NVIDIA'
     $npi = Join-Path $NvDir 'nvidiaProfileInspector.exe'
     $nip = Join-Path $NvDir ($BR.Tag + ' BOOST.nip')
-    if (-not (Test-Path -LiteralPath $npi) -or -not (Test-Path -LiteralPath $nip)) { Add-Check 'fail' 'профиль NVIDIA: файлы в папке бэкапа удалены'; Log ERR ('Нет Profile Inspector или профиля в ' + $NvDir); return }
+    if (-not (Test-Path -LiteralPath $npi)) { Add-Check 'fail' 'профиль NVIDIA: нет Profile Inspector'; Log ERR 'Нет Profile Inspector в папке бэкапа'; return }
     if (-not (Test-Path -LiteralPath $DrsDir)) { Add-Check 'fail' 'драйвер NVIDIA не установлен'; Log ERR 'Драйвер NVIDIA не найден'; return }
     $set = ConvertFrom-NvState $lines
     $res = Test-NvSet $npi $set
     if ($res.Checked -and $res.Bad.Count -eq 0) { Add-Check 'ok'; Log OK ('Профиль NVIDIA на месте (' + $set.Count + ' настроек)'); return }
     try {
+        # Rebuild on every repair, including upgrades with an old limiter-only .nip.
+        if ($set.Count -ne $lines.Count) { throw 'Записи профиля NVIDIA неполные.' }
+        Write-NvNip $nip $set
         Import-NvNip $npi $nip
         $res2 = Test-NvSet $npi $set
         if ($res2.Checked -and $res2.Bad.Count -eq 0) { Add-Check 'fixed'; Log OK 'Профиль NVIDIA слетел (обычно после обновления драйвера), поставил заново и проверил' }
-        elseif (-not $res2.Checked) { Add-Check 'fixed'; Log OK 'Профиль NVIDIA поставлен ещё раз (выгрузка для сверки не получилась)' }
-        else { Add-Check 'fail' ('профиль NVIDIA: ' + ($res2.Bad -join ', ') + ': драйвер не поддерживает'); Log ERR ('Профиль NVIDIA: не встали ' + ($res2.Bad -join ', ')) }
+        elseif (-not $res2.Checked) { Add-Check 'fail' 'профиль NVIDIA не проверен'; Log ERR 'Профиль NVIDIA импортирован, подтвердить результат не удалось' }
+        else { Add-Check 'fail' ('профиль NVIDIA: ' + ($res2.Bad -join ', ') + ': нет совпадения'); Log ERR ('Профиль NVIDIA: не встали ' + ($res2.Bad -join ', ')) }
     } catch { Add-Check 'fail' 'профиль NVIDIA'; Log ERR ('Профиль NVIDIA: ' + $_.Exception.Message) }
 }
 
@@ -4274,10 +4633,12 @@ function Check-Apps($St) {
         $miss = @($ex | Where-Object { $have -notcontains $_ })
         foreach ($d in $ex) { if ($have -contains $d) { Add-Check 'ok' } }
         foreach ($d in $miss) {
-            try { Add-MpPreference -ExclusionPath $d -ErrorAction Stop; Add-Check 'fixed' } catch { Add-Check 'fail' 'исключение Defender: другой антивирус или политика' }
-        }
-        if ($ex.Count -gt 0) {
-            if ($miss.Count -gt 0) { Log OK ('Исключения Defender: пропало ' + $miss.Count + ', вернул') } else { Log OK ('Исключения Defender на месте (' + $ex.Count + ')') }
+            try {
+                Add-MpPreference -ExclusionPath $d -ErrorAction Stop
+                if (@((Get-MpPreference -ErrorAction Stop).ExclusionPath) -notcontains $d) { throw 'Проверка записи не пройдена.' }
+                Add-Check 'fixed'
+                Log OK ('Возвращено исключение Defender для ' + $d)
+            } catch { Add-Check 'fail' 'исключение Defender'; Log ERR ('Исключение для ' + $d + ' не подтверждено. ' + $_.Exception.Message) }
         }
     } catch { if ($St.DefenderSet -or $ex.Count -gt 0) { Log SKIP ('Defender сейчас выключен или недоступен: ' + $_.Exception.Message) } }
     if ($St.ClassicMenu) {
@@ -4318,61 +4679,105 @@ function Check-RtssFrameLimit($St) {
 }
 
 function Show-DriftReport($St, $Rg) {
-    $different = 0
+    $ok = 0; $different = 0; $unknown = 0
     if ($St.RtssFrameLimit) {
-        try { if ((Get-RtssFrameLimit ([string]$St.RtssFrameLimit.Directory)) -ne [uint32]$St.RtssFrameLimit.New) { $different++;Log INFO 'Отличается общий лимит RTSS; автоматически не менялся' } }
-        catch { Log INFO ('RTSS недоступен: '+$_.Exception.Message) }
-    }
-    foreach ($e in @($Rg.Items)) {
-        if ($null -eq $e -or $null -eq $e.NewKind) { continue }
         try {
-            if (-not (Test-RegItem $e)) {
-                $different++
-                Log INFO ('Отличается: ' + $e.Note + ' — ' + $e.Path + '\' + $e.Name + '; цель: ' + (Format-RegData $e.NewKind $e.NewValue))
-            }
-        } catch { Log INFO ('Не прочитано: ' + $e.Path + '\' + $e.Name + ': ' + $_.Exception.Message) }
+            $limit = Get-RtssFrameLimit ([string]$St.RtssFrameLimit.Directory)
+            if ($null -eq $limit) { throw 'Пустой ответ RTSS.' }
+            if ($limit -eq [uint32]$St.RtssFrameLimit.New) { $ok++ }
+            else { $different++; Log INFO 'Отличается общий лимит RTSS.' }
+        } catch { $unknown++; Log INFO ('RTSS недоступен. ' + $_.Exception.Message) }
+    }
+    if ($null -eq $Rg -or $Rg.Items -isnot [array]) {
+        $unknown++
+        Log INFO 'Нет проверяемой копии реестра.'
+    } else {
+        foreach ($e in $Rg.Items) {
+            try {
+                if (-not $e.Path -or $null -eq $e.Name -or -not $e.NewKind) { throw 'В копии не хватает данных.' }
+                if (Test-RegItem $e) { $ok++ }
+                else {
+                    $target = Format-RegData $e.NewKind $e.NewValue
+                    $different++
+                    Log INFO ('Отличается ' + $e.Note + ' — ' + $e.Path + '\' + $e.Name + '. Цель ' + $target)
+                }
+            } catch { $unknown++; Log INFO ('Не прочитано ' + $e.Path + '\' + $e.Name + '. ' + $_.Exception.Message) }
+        }
     }
     foreach ($t in @($St.Tasks | Where-Object { $_ })) {
-        $parts = ([string]$t).Split('|')
-        $task = Get-ScheduledTask -TaskPath $parts[0] -TaskName $parts[1] -ErrorAction SilentlyContinue
-        if (-not $task -or [string]$task.State -ne 'Disabled') { $different++; Log INFO ('Отличается или недоступна задача: ' + $t) }
+        try {
+            $parts = ([string]$t).Split('|')
+            $task = Get-ScheduledTask -TaskPath $parts[0] -TaskName $parts[1] -ErrorAction Stop
+            if (-not $task.State -or [string]$task.State -eq 'Unknown') { throw 'Задача недоступна.' }
+            if ([string]$task.State -eq 'Disabled') { $ok++ }
+            else { $different++; Log INFO ('Отличается состояние задачи ' + $t) }
+        } catch { $unknown++; Log INFO ('Задача не проверена ' + $t + '. ' + $_.Exception.Message) }
     }
-    if ($St.NewScheme -and (Get-ActiveScheme) -ne [string]$St.NewScheme) { $different++; Log INFO 'Активная схема отличается от схемы BOOST; она могла быть изменена вручную.' }
+    if ($St.NewScheme) {
+        try {
+            $active = Get-ActiveScheme
+            if (-not $active) { throw 'Пустой ответ powercfg.' }
+            if ($active -eq [string]$St.NewScheme) { $ok++ }
+            else { $different++; Log INFO 'Активная схема отличается от схемы BOOST.' }
+        } catch { $unknown++; Log INFO ('Не прочитана схема питания. ' + $_.Exception.Message) }
+    }
     if ($St.Monitor) {
-        $rr = Get-RefreshRate
-        if (-not $rr -or $rr.Current -ne [int]$St.Monitor.New) { $different++; Log INFO 'Частота основного монитора отличается или недоступна.' }
+        try {
+            $rr = Get-RefreshRate
+            if (-not $rr.Current -or -not $St.Monitor.DisplayId -or $St.Monitor.DisplayId -ne $rr.DisplayId) { throw 'Не удалось определить исходный монитор.' }
+            if ($rr.Current -eq [int]$St.Monitor.New) { $ok++ }
+            else { $different++; Log INFO 'Частота основного монитора отличается.' }
+        } catch { $unknown++; Log INFO ('Частота не проверена. ' + $_.Exception.Message) }
     }
     if ($St.Bcd) {
         foreach ($prop in $St.Bcd.PSObject.Properties) {
-            if (-not (Test-BcdEqual (Get-BcdValue $prop.Name) $prop.Value.New)) { $different++; Log INFO ('Отличается загрузчик: ' + $prop.Name) }
+            try {
+                if (Test-BcdEqual (Get-BcdValue $prop.Name) $prop.Value.New) { $ok++ }
+                else { $different++; Log INFO ('Отличается параметр загрузчика ' + $prop.Name) }
+            } catch { $unknown++; Log INFO ('Не прочитан параметр загрузчика ' + $prop.Name + '. ' + $_.Exception.Message) }
         }
     }
     if ($St.Mmc) {
         try {
             $mm = Get-MMAgent -ErrorAction Stop
-            if ([bool]$mm.MemoryCompression -ne ($St.Mmc -eq 'on')) { $different++; Log INFO 'Сжатие памяти отличается.' }
-        } catch { Log INFO ('Сжатие памяти не прочитано: ' + $_.Exception.Message) }
+            if ($null -eq $mm.MemoryCompression) { throw 'Нет состояния сжатия.' }
+            if ([bool]$mm.MemoryCompression -eq ($St.Mmc -eq 'on')) { $ok++ }
+            else { $different++; Log INFO 'Сжатие памяти отличается.' }
+        } catch { $unknown++; Log INFO ('Сжатие памяти не прочитано. ' + $_.Exception.Message) }
     }
     foreach ($n in @($St.RemovedPkgs | Where-Object { $_ })) {
         try {
-            if (@(Get-AppPackages $n (Test-RemovalAllUsers $St $n)).Count -gt 0) { $different++; Log INFO ('Снова установлено приложение: ' + $n + '. Оставлено без изменений.') }
-        } catch { Log INFO ('Не удалось проверить приложение ' + $n + ': ' + $_.Exception.Message) }
+            if (@(Get-AppPackages $n (Test-RemovalAllUsers $St $n)).Count -gt 0) { $different++; Log INFO ('Снова установлено приложение ' + $n + '. Оставлено без изменений.') }
+            else { $ok++ }
+        } catch { $unknown++; Log INFO ('Не удалось проверить приложение ' + $n + '. ' + $_.Exception.Message) }
     }
-    if ($St.DefenderSet -or @($St.DefExcl).Count -gt 0) {
-        try {
-            $mp = Get-MpPreference -ErrorAction Stop
-            if ($St.DefenderSet -and [int]$mp.ScanAvgCPULoadFactor -ne 25) { $different++; Log INFO 'Отличается целевая средняя нагрузка Defender.' }
-            foreach ($d in @($St.DefExcl)) { if (@($mp.ExclusionPath) -notcontains $d) { $different++; Log INFO ('Нет исключения Defender: ' + $d + '. Не добавлялось.') } }
-        } catch { Log INFO ('Defender не прочитан: ' + $_.Exception.Message) }
+    $exclusions = @($St.DefExcl | Where-Object { $_ })
+    if ($St.PendingDefExcl) { $unknown++; Log INFO 'Не завершено изменение исключений Defender. Проверь журнал перед откатом.' }
+    if ($St.DefenderSet -or $exclusions.Count) {
+        $mp = $null
+        try { $mp = Get-MpPreference -ErrorAction Stop } catch { Log INFO ('Defender не прочитан. ' + $_.Exception.Message) }
+        if ($St.DefenderSet) {
+            if ($null -eq $mp.ScanAvgCPULoadFactor) { $unknown++ }
+            elseif ([int]$mp.ScanAvgCPULoadFactor -eq 25) { $ok++ }
+            else { $different++; Log INFO 'Отличается целевая средняя нагрузка Defender.' }
+        }
+        foreach ($d in $exclusions) {
+            if (-not $mp) { $unknown++ }
+            elseif (@($mp.ExclusionPath) -contains $d) { $ok++ }
+            else { $different++; Log INFO ('Нет исключения Defender для ' + $d + '. Не добавлялось.') }
+        }
     }
-    if ($St.NvDrs -and @($St.NvSet).Count -gt 0) { Log INFO 'Реестр проверен; профиль NVIDIA проверяется отдельно при выборе блока NVIDIA. Проверка профиля использует временную выгрузку Inspector.' }
-    Log INFO ('Отчёт: найдено расхождений ' + $different + '. Настройки не изменялись. Это не замер FPS.')
+    if ($St.NvDrs -and @($St.NvSet | Where-Object { $_ }).Count) {
+        $unknown += @($St.NvSet | Where-Object { $_ }).Count
+        Log INFO 'Параметры NVIDIA здесь не проверялись. Они доступны в отдельном блоке NVIDIA с выгрузкой Inspector.'
+    }
+    Log INFO ('Отчёт. Совпало ' + $ok + ', расхождений ' + $different + ', не проверено ' + $unknown + '. Настройки не изменялись. Это не замер FPS.')
 }
 
 function Start-AutoReport {
     Enter-BoostLock
     try {
-        $st = Read-Json $StateFile
+        $st = Read-BoostState
         if (-not $st -or $st.RolledBack -or ($st.PSObject.Properties['AfterReportEnabled'] -and -not $st.AfterReportEnabled)) {
             try { Remove-AfterReportTask } catch {}
             return $null
@@ -4391,9 +4796,9 @@ function Main {
     if (-not (Test-Admin)) { Request-Admin; return 3 }
     Set-NoQuickEdit
     Show-Head 'САМОПРОВЕРКА'
-    if ($Auto) { $St = Start-AutoReport } else { $St = Read-Json $StateFile }
+    if ($Auto) { $St = Start-AutoReport } else { $St = Read-BoostState }
     if (-not $St -and $Auto) { return 0 }
-    $Rg = Read-Json $RegFile
+    try { $Rg = Read-Json $RegFile } catch { $Rg = $null; Log INFO $_.Exception.Message }
     if (-not $St -or $St.RolledBack) { Write-Host '  Проверять нечего.'; if (-not $Auto) { Wait-Key }; return 0 }
     if ($Auto) { Write-Measure $St }
     Show-DriftReport $St $Rg
@@ -4410,7 +4815,7 @@ function Main {
     if (-not (Ask 'Повторно применить выбранные блоки?' 'Остальные останутся без изменений.' 'Применить' 'Отмена' 2)) { return 2 }
     Enter-BoostLock
     try {
-        $St = Read-Json $StateFile; $Rg = Read-Json $RegFile
+        $St = Read-BoostState; $Rg = Read-RegistryBackup
         if (-not $St -or $St.RolledBack) { throw 'Состояние BOOST изменилось. Запусти проверку снова.' }
         if ($pick -contains 1) { Check-Registry $Rg }
         if ($pick -contains 2) { Check-Tasks $St }
@@ -4424,6 +4829,7 @@ function Main {
         if ($pick -contains 10) { Check-Links }
         if ($pick -contains 11) { Check-RtssFrameLimit $St }
         Set-StateProp $St 'Checked' (Get-Date).ToString('o'); Save-StateObj $St
+        Add-BoostHistory 'system' 'Ручная самопроверка' ('Повторно применено · '+$Chk.Fixed+' / Ошибок · '+$Chk.Failed.Count) '' $(if ($Chk.Failed.Count) {'error'} else {'ok'})
     } finally { Exit-BoostLock }
     Write-Host ('  Повторно применено: ' + $Chk.Fixed + '; ошибок: ' + $Chk.Failed.Count)
     Wait-Key
@@ -4468,7 +4874,7 @@ function Get-NestedText([string]$Kind, [string]$Body, [bool]$WithNv) {
     $kv = @()
     foreach ($k in @('Tag', 'Short', 'Pack', 'Title', 'Sign', 'Shop', 'Seller', 'Social', 'Plus')) { $kv += ($k + ' = ' + (Q ([string]$BR[$k]))) }
     $L.Add('$BR = @{ ' + ($kv -join '; ') + '; Client = $' + ([string][bool]$BR.Client).ToLower() + ' }')
-    foreach ($n in @('P3Version', 'P3Root', 'Desktop', 'LogName', 'LogPath', 'LogCopy', 'RegFile', 'StateFile', 'MeasureFile', 'DrsBackup', 'NvDir', 'DrsDir', 'RollbackName', 'GameName', 'CheckName', 'ProgDir', 'TaskAfter', 'TaskGame', 'TaskReset', 'GuidRx')) {
+    foreach ($n in @('P3Version', 'P3Root', 'Desktop', 'LogName', 'LogPath', 'LogCopy', 'RegFile', 'StateFile', 'MeasureFile', 'DrsBackup', 'NvDir', 'DrsDir', 'RollbackName', 'GameName', 'CheckName', 'ProgDir', 'TaskAfter', 'TaskGame', 'TaskAuto', 'TaskReset', 'GuidRx')) {
         $L.Add('$' + $n + ' = ' + (Q ([string](Get-Variable -Name $n -ValueOnly))))
     }
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -4522,7 +4928,9 @@ function Register-P3Task([string]$Name, [string]$Exe, [string]$Arg, [bool]$AtLog
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $act = New-ScheduledTaskAction -Execute $Exe -Argument $Arg -WorkingDirectory $P3Root
     $pr = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
-    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances Parallel
+    # Only the manual shortcut needs a second instance to request a stop.
+    $instances = if ($Name -in @($TaskAuto,$TaskReset)) { 'IgnoreNew' } else { 'Parallel' }
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances $instances
     $p = @{ TaskName = $Name; Action = $act; Principal = $pr; Settings = $set; Description = $Desc; Force = $true }
     if ($AtLogon) {
         $tr = New-ScheduledTaskTrigger -AtLogOn -User $user
@@ -4534,12 +4942,18 @@ function Register-P3Task([string]$Name, [string]$Exe, [string]$Arg, [bool]$AtLog
 
 # Игровой режим (ярлык и задача) и задача замера «после» с самопроверкой
 function Register-GameRecoveryTask($St) {
-    if (-not $St.GameScheme -and [int]$St.GameDownloadPercent -le 0) { return }
     $game=Join-Path $P3Root ($GameName+'.bat')
     $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $cmd='$env:P3_SELF='+ (Q $game) + ';$env:P3_ARG=''reset'';& ([scriptblock]::Create([IO.File]::ReadAllText($env:P3_SELF,[Text.Encoding]::UTF8)))'
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
-    Register-P3Task $TaskReset $ps ('-NoProfile -WindowStyle Hidden -EncodedCommand '+$encoded) $true 0 ($BR.Pack+': возврат временных параметров игрового режима после входа')
+    foreach ($action in @('reset','auto')) {
+        $cmd='$env:P3_SELF='+ (Q $game) + ';$env:P3_ARG='+(Q $action)+';& ([scriptblock]::Create([IO.File]::ReadAllText($env:P3_SELF,[Text.Encoding]::UTF8)))'
+        $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+        $arguments='-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand '+$encoded
+        if ($action -eq 'reset') {
+            Register-P3Task $TaskReset $ps $arguments $true 0 ($BR.Pack+' — восстановить параметры после прерывания игрового режима')
+        } else {
+            Register-P3Task $TaskAuto $ps $arguments $false 0 ($BR.Pack+' — игровой режим для запущенной игры из приложения')
+        }
+    }
 }
 
 function Install-Tasks {
@@ -4553,8 +4967,8 @@ function Install-Tasks {
     } catch { Log ERR ('Игровой режим: ' + $_.Exception.Message) }
     try {
         Register-GameRecoveryTask $State
-        if ($State.GameScheme -or [int]$State.GameDownloadPercent -gt 0) { Log OK 'Подготовлен возврат временных параметров игрового режима после входа' }
-    } catch { Log ERR ('Сброс игрового режима при входе: '+$_.Exception.Message) }
+        Log OK 'Доступны автоматический игровой режим и возврат временных параметров после входа'
+    } catch { Log ERR ('Задачи игрового режима: '+$_.Exception.Message) }
     try {
         Set-AfterReportTask ([bool]$State.AfterReportEnabled)
         if ($State.AfterReportEnabled) { Log OK 'Автоотчёт включён: один раз через 5 минут после следующего входа, без исправлений' }
@@ -4745,6 +5159,9 @@ function Invoke-Setup([string]$Mode, [string]$Preset) {
         $plan = @($script:BoostCatalog | Where-Object { $_.Pre })
         if ($Mode -eq 'Manual') { $plan = @(Select-BoostPlan $plan $true) }
         elseif (Ask 'Изменить предложенный набор блоков?' 'Можно оставить автоматический выбор.' 'Изменить' 'Оставить' 2) { $plan = @(Select-BoostPlan $plan $false) }
+        if (@($plan.Id) -contains 'timer' -and -not (Ask 'Разрешить изменение таймеров загрузчика?' 'BOOST сможет снять принудительный useplatformclock и изменить dynamic tick. При изменении загрузчика BitLocker будет приостановлен на одну перезагрузку.' 'Разрешить' 'Пропустить блок' 2)) {
+            $plan = @($plan | Where-Object { $_.Id -ne 'timer' })
+        }
         if ($plan.Count -eq 0) { return (Stop-Nothing 'Ни один блок не выбран.') }
         $A = Get-Answers $Sys $Prof $Fl $Ctx $Mode @($plan.Id)
         if ($A.FrameLimit) { $plan=@($plan | Where-Object { $_.Id -ne 'frame-limit' })+@([pscustomobject]@{Id='frame-limit';Title='Выбранный лимит FPS';About=(Get-FrameLimitText $A.FrameLimit)}) }
@@ -4759,20 +5176,28 @@ function Invoke-Setup([string]$Mode, [string]$Preset) {
         $A.AfterReportEnabled = Ask 'Создавать повторный лог после перезагрузки?' 'Один отчёт через 5 минут после следующего входа. После попытки задача удаляется; повторного лога при каждом включении не будет. Только проверка, без автоматического исправления. Можно отказаться и запускать самопроверку вручную.' 'Да, проверять после входа' 'Нет, только вручную' 2
         $L = Show-Answers $Sys $Prof $Fl $Ctx $A
         Show-BoostPlan $plan $A
+        $cleanupPreview = @()
+        if (@($plan.Id) -contains 'cleanup') {
+            $cleanupPreview = @(Get-CleanupPreview | Where-Object { $_.Files.Count -gt 0 })
+            if (-not $cleanupPreview.Count) {
+                Write-Host '  Нет доступных для очистки файлов старше 7 суток. Пропускаю очистку.'
+                $plan = @($plan | Where-Object { $_.Id -ne 'cleanup' })
+            } elseif (-not (Confirm-Cleanup $cleanupPreview)) { return (Stop-Nothing 'Очистка не подтверждена.') }
+        }
         if ($plan.Count -eq 0) { return (Stop-Nothing 'Ни один блок не выбран.') }
         if (@($plan.Id) -contains 'apps' -and (@($A.Junk).Count -gt 0 -or $A.Light -or $A.OneDrive)) {
             Write-Host '  Удаление Appx не откатывается автоматически. Область показана в плане; классические компоненты и OneDrive могут затрагивать систему.' -ForegroundColor Yellow
             Write-Host '  Для разрешения удаления введи УДАЛИТЬ. Любой другой ответ отменяет настройку.'
             if ((Read-Line) -cne 'УДАЛИТЬ') { return (Stop-Nothing 'Удаление не подтверждено.') }
         }
-        $c = Ask-Opt 'Начинаем?' 'Проверь блоки и последствия. При ошибке выполнение остановится; откат останется доступен.' @('Начать', 'Выбрать режим и ответить заново', 'Отмена') 1
+        $c = Ask-Opt 'Начинаем?' 'Проверь блоки и последствия. При ошибке выполнение остановится; откат останется доступен.' @('Начать', 'Выбрать режим и ответить заново', 'Отмена') 3
         if ($c -eq 1) { break }
         if ($c -eq 3) { return (Stop-Nothing 'Отменено.') }
     }
 
     Enter-BoostLock
     if (Test-Path -LiteralPath $GameFile) {
-        $prior=Read-Json $StateFile
+        $prior=Read-BoostState
         if (-not $prior) {throw 'Состояние прежнего игрового режима не прочитано; новая настройка не запускается'}
         [void](Game-Off $prior)
         Log INFO 'Временные параметры прежнего игрового режима возвращены до новой настройки'
@@ -4813,13 +5238,10 @@ function Invoke-Setup([string]$Mode, [string]$Preset) {
     $State.GameProfiles = @($A.GameProfiles)
     $State.GameDownloadPercent=[int]$A.GameDownloadPercent
     if (-not $State.ContainsKey('GamePurge')) { $State.GamePurge = $false }
-    if (-not $State.ContainsKey('GameForceClose')) { $State.GameForceClose = $false }
+    $State.GameClose = @($A.GameClose | Where-Object { $_ } | Select-Object -Unique)
+    $State.GameForceClose = ($Mode -ne 'Manual' -and $State.GameClose.Count -gt 0 -and [bool]$A.GameForceClose)
     $State.GameProcs = @(@($IfeoGames) + @($GameExeNames) | Select-Object -Unique)
-    $State.GameProcs = @(@($State.GameProcs) + @($A.GameProfiles | ForEach-Object { [IO.Path]::GetFileName([string]$_.Path) }) | Select-Object -Unique)
     $State.GameRoots = @($Ctx.GameRoots | Where-Object { $_ })
-    if ($Mode -eq 'Manual' -or -not $State.ContainsKey('GameClose')) {
-    $State.GameClose = @(@($A.GameClose) | Where-Object { $_ } | ForEach-Object { $Closable[$_] } | Where-Object { $_ } | Select-Object -Unique)
-    }
     Save-State
     if (-not (Install-Nested)) { throw 'Скрипты восстановления не готовы. Основная настройка не запущена.' }
     $lagBefore = Write-MeasureBefore $Sys
@@ -4862,7 +5284,7 @@ function Invoke-Setup([string]$Mode, [string]$Preset) {
                 'input' { Invoke-MouseMonitor $Sys $A }
                 'timer' { Invoke-Timer $Sys $A }
                 'programs' { $done = @(Invoke-Programs $Sys $A) }
-                'cleanup' { Invoke-Cleanup }
+                'cleanup' { Invoke-Cleanup $cleanupPreview }
                 'frame-limit' { Invoke-FrameLimit $Sys $A.FrameLimit }
             }
         } catch { Log ERR ($step.Title + ': ' + $_.Exception.Message) }
@@ -4885,6 +5307,9 @@ function Invoke-Setup([string]$Mode, [string]$Preset) {
     Show-List 'Подсказки' $hints 'Gray'
     $State.Finished = (Get-Date).ToString('o')
     Save-State
+    $summary=@($State.Results | ForEach-Object { $_.Title + $(if ($_.Status -eq 'Failed') {' (ошибка)'} else {''}) })
+    $resultText=if ($State.RunStatus -eq 'Failed') {'Настройка прервана'} else {'Настройка завершена'}
+    Add-BoostHistory 'system' $resultText ($Preset+' · '+($summary -join ', ')) '' $(if ($State.RunStatus -eq 'Failed') {'error'} else {'ok'})
     $t = 'Сделано: ' + $Count.OK + ' · пропущено: ' + $Count.SKIP + ' · ошибок: ' + $Count.ERR
     Section 'Итог'
     Write-Host ('   ' + $t) -ForegroundColor White
@@ -4909,7 +5334,7 @@ function Get-BoostPlan($Sys, [string]$Preset) {
         @('storage', 'Параметры NTFS', 'Отключение отметок доступа и новых коротких имён 8.3. Отдельное действие с откатом значений.'),
         @('global-timer', 'Глобальный запрос таймера Windows 11', 'GlobalTimerResolutionRequests=1. Эксперимент отдельно от таймеров BCD, без гарантии эффекта.'),
         @('keyboard', 'Клавиатура и залипание клавиш', 'Быстрый повтор; отключение вызовов залипания, фильтрации и озвучивания клавиш.'),
-        @('security', 'Дополнительные параметры защиты', 'VBS, Spectre и пауза обновлений — только по ответам. Может менять загрузчик.'),
+        @('security', 'Дополнительные параметры защиты', 'VBS, Spectre и пауза обновлений только в ручной настройке по отдельному согласию. Может менять загрузчик.'),
         @('power', 'Питание и USB', 'Адаптивная копия исходной схемы либо исходный режим 3.0 по ответу. Только режим 3.0 меняет USB/гибернацию; возможны нагрев и шум.'),
         @('network', 'Проводная сеть', 'Параметры проводного драйвера, TCP и энергосбережение. MSI по явному выбору. Wi-Fi не меняется. Нужна перезагрузка.'),
         @('privacy', 'Реклама, советы и фон Windows', 'Политики телеметрии, рекламы, поиска, виджетов, Copilot и Recall; фон браузеров и приложений — отдельный блок.'),
@@ -4917,7 +5342,7 @@ function Get-BoostPlan($Sys, [string]$Preset) {
         @('tasks', 'Задачи телеметрии', 'Отключение известных задач Windows и Office с сохранением списка для возврата.'),
         @('services', 'Службы', 'Отключение служебного фона и явно ненужных функций по ответам. Сеть и звук остаются.'),
         @('defender', 'Defender и перезагрузки обновлений', 'Средняя нагрузка плановой проверки, исключения только по выбору; политика перезапуска обновлений.'),
-        @('video', 'Игровые параметры Windows и GPU', 'Game Mode, HAGS по возможностям драйвера, оконные игры и выбор GPU. MSI — отдельный эксперимент. Запись клипов — по ответу.'),
+        @('video', 'Игровые параметры Windows', 'Game Mode, HAGS по возможностям драйвера и оконные игры. Выбор GPU доступен в профилях игр. MSI — отдельный эксперимент. Запись клипов — по ответу.'),
         @('game-profiles', 'Профили выбранных игр Windows', 'Выбор EXE, необязательный высокий приоритет и предпочтение GPU. Параметры графики внутри игр не меняются.'),
         @('nvidia', 'Профиль NVIDIA', 'Глобальные параметры драйвера: питание, задержка, фильтрация и кэш. Влияет на все игры.'),
         @('amd', 'Профиль AMD Adrenalin', 'Anti-Lag, Chill, Boost, Enhanced Sync и качество фильтрации. Только найденные ключи драйвера.'),
@@ -4925,13 +5350,13 @@ function Get-BoostPlan($Sys, [string]$Preset) {
         @('input', 'Мышь и монитор', 'Акселерация мыши и максимальная доступная частота основного монитора — по ответам.'),
         @('timer', 'Таймеры загрузчика', 'Убирает принудительный useplatformclock; dynamic tick меняется по ответу. Проверка BitLocker, перезагрузка.'),
         @('programs', 'Необязательные программы', 'Существующий установщик выбранных утилит. Установка не откатывается.'),
-        @('cleanup', 'Очистка временных файлов', 'TEMP и скачанные обновления. Удалённые файлы не возвращаются.')
+        @('cleanup', 'Очистка временных файлов', 'Штатные папки Temp и неиспользуемый кэш загрузок Windows. Только файлы старше 7 суток. Удаление необратимо, требуется подтверждение.')
     )
     $defaults = @('interface', 'privacy')
     if ($Sys.WeakRam -or $Sys.WeakCpu.Weak) { $defaults += @('appearance', 'browser-memory') }
     if ($Preset -eq 'Light') { $defaults += @('memory', 'startup', 'tasks', 'services', 'defender') }
     if ($Preset -eq 'Gaming') { $defaults += @('video', 'power', 'game-profiles') }
-    if ($Preset -eq 'Max') { $defaults = @($rows | ForEach-Object { $_[0] }) }
+    if ($Preset -eq 'Max') { $defaults = @($rows | Where-Object { $_[0] -notin @('security','timer','cleanup') } | ForEach-Object { $_[0] }) }
     $n = 0
     foreach ($row in $rows) {
         if ($row[0] -eq 'nvidia' -and -not $Sys.IsNvidia) { continue }
@@ -5055,7 +5480,7 @@ function Save-SingleGameValue([string]$Exe, [ValidateSet('GPU','FPS')][string]$K
 
 function Show-SingleGame {
     Write-Host '  Настроить одну игру' -ForegroundColor Cyan
-    Write-Host '  Вставь полный путь к EXE игры. Enter откроет выбор файла.'
+    Write-Host '  Вставь полный путь к EXE игры. Enter откроет выбор файла. Для возврата GPU после удаления игры укажи её старый путь.'
     $path = (Read-Line).Trim().Trim('"')
     if (-not $path) {
         Add-Type -AssemblyName System.Windows.Forms
@@ -5067,9 +5492,21 @@ function Show-SingleGame {
             $path = $dialog.FileName
         } finally { $dialog.Dispose() }
     }
-    if (-not [IO.Path]::IsPathRooted($path) -or [IO.Path]::GetExtension($path) -ine '.exe' -or -not [IO.File]::Exists($path)) { throw 'Нужен полный путь к существующему EXE игры.' }
+    if ($path -notmatch '^(?:[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+\\)' -or [IO.Path]::GetExtension($path) -ine '.exe') { throw 'Нужен полный путь к EXE игры.' }
     $exe = [IO.Path]::GetFullPath($path)
     $name = [IO.Path]::GetFileName($exe)
+    if (-not [IO.File]::Exists($exe)) {
+        $backup = Get-SingleGameBackup $exe 'GPU' ''
+        if (-not [IO.File]::Exists($backup)) { throw 'Файл игры не найден. Для этого пути нет копии настроек GPU.' }
+        $gpu = Get-SingleGameValue $exe 'GPU' ''
+        Write-Host ('  Файл недоступен. Старый профиль Windows — ' + $exe)
+        if (Ask 'Вернуть исходное предпочтение GPU по старому пути?' 'Будет заменён только выбор GPU для указанного пути. Профиль RTSS сохранится.' 'Вернуть GPU' 'Отмена' 2) {
+            Save-SingleGameValue $exe 'GPU' '' $gpu 0 $true
+            Add-BoostHistory 'profile' 'Возврат GPU' 'Восстановлен профиль для прежнего пути.' $exe
+            Write-Host '  Исходное предпочтение GPU возвращено.' -ForegroundColor Green
+        }
+        return
+    }
     $labels = @{'-1'='По выбору Windows'; '0'='По выбору Windows (явно)'; '1'='Энергосбережение'; '2'='Высокая производительность'}
     while ($true) {
         Write-Host ''
@@ -5120,6 +5557,7 @@ function Show-SingleGame {
         if (-not (Ask ($name + ' · ' + $kind + ' · ' + $summary + '?') '' 'Применить' 'Отмена' 2)) { continue }
         try {
             Save-SingleGameValue $exe $kind $rtss $expected $target $restore
+            Add-BoostHistory 'profile' ('Профиль игры · '+$kind) ([string]$expected+' → '+$summary) $exe
             Write-Host '  Значение проверено. Перезапусти игру.' -ForegroundColor Green
             if ($kind -eq 'FPS') { Write-Host '  Для ограничения FPS оставь RTSS запущенным.' }
         } catch { Write-Host ('  Ошибка: ' + $_.Exception.Message) -ForegroundColor Yellow }
@@ -5143,7 +5581,7 @@ function Select-GameProfiles($Sys) {
     if ($pick.Count -eq 0) { return @() }
     $high=Ask 'Запрашивать высокий приоритет процесса?' 'IFEO применяется по имени EXE, включая одноимённые процессы в других папках. Античит может игнорировать настройку.' 'Высокий' 'Не менять' 2
     $gpu=$false
-    if ($Sys.HasDGpu -and ($Sys.IsLaptop -or $Sys.MultiGpu)) { $gpu=Ask 'Предпочитать производительный GPU для выбранных EXE?' 'Остальные параметры профиля Windows сохраняются.' 'Предпочитать' 'Не менять' 1 }
+    if ($Sys.HasDGpu -and ($Sys.IsLaptop -or $Sys.MultiGpu)) { $gpu=Ask 'Предпочитать производительный GPU для выбранных EXE?' 'Остальные параметры профиля Windows сохраняются.' 'Предпочитать' 'Не менять' 2 }
     $n=0
     foreach ($path in $paths) { $n++;if ($pick -contains $n) { [pscustomobject]@{Path=$path;HighPriority=$high;PreferGpu=$gpu} } }
 }
@@ -5167,14 +5605,78 @@ function Invoke-GameProfiles($Profiles) {
         }
     }
 }
+function Install-GameModule {
+    if (-not (Test-Admin) -or -not (Test-SameUser) -or -not (Test-Unpacked)) { throw 'Запусти распакованный комплект из своей учётной записи.' }
+    $st=Read-BoostState
+    if (Test-Path -LiteralPath $GameFile) { throw 'Сначала выключи или восстанови игровой режим.' }
+    $existing=($st -and -not $st.RolledBack)
+    if ($existing) {
+        [void](Read-RegistryBackup)
+        Write-Host '  Существующая настройка и исходные копии сохранятся. Обновятся скрипты, задачи и ярлыки BOOST.'
+    } else {
+        Write-Host '  Установятся игровой модуль, служебные скрипты в PLAYSIN333, задачи планировщика и ярлыки для режима и отката.'
+    }
+    Write-Host '  Пресеты Windows не применяются. Для автоматического запуска включи нужные игры в приложении.'
+    $power=$false
+    if (-not $existing -or -not (Test-SchemeExists (Get-GamePowerScheme $st))) {
+        $power=Ask 'Подготовить игровую схему питания?' 'Копия высокой производительности включается только на время игры при работе от сети. Сейчас питание не изменится.' 'Подготовить' 'Пропустить' 2
+    }
+    if (-not (Ask 'Установить игровой модуль?' 'Программы для закрытия и ограничение загрузок выбираются отдельно в пункте 10.' 'Установить' 'Отмена' 2)) { return }
+    Enter-BoostLock
+    try {
+        $now=Read-BoostState
+        if ((Test-Path -LiteralPath $GameFile) -or [bool]$now -ne [bool]$st -or ($st -and ($st.Created -ne $now.Created -or $st.RolledBack -ne $now.RolledBack))) { throw 'Состояние изменилось. Повтори установку.' }
+        Protect-BoostDirectory
+        if ($existing) {
+            [void](Read-RegistryBackup)
+            $State=@{}
+            foreach ($prop in $now.PSObject.Properties) { $State[$prop.Name]=$prop.Value }
+        } else {
+            if ((Test-OldBackups) -eq 'exit') { Wait-Key;return }
+            $State=@{};$RegBackup=New-Object System.Collections.ArrayList;$RegIndex=@{}
+            Initialize-Backup
+            $State.RunStatus='Prepared';$State.Preset='GameOnly';$State.Plan=@('game-mode')
+            $State.GameForceClose=$false;$State.GamePurge=$false;$State.GameDownloadPercent=0
+            $State.GameProcs=@(@($IfeoGames)+@($GameExeNames) | Select-Object -Unique)
+            $State.GameRoots=@(Get-GameRoots)
+            $State.AfterReportEnabled=$false
+            Save-State
+        }
+        if (-not (Install-Nested)) { throw 'Установка скриптов не завершилась. Не включай режим до повтора установки.' }
+        if (-not (Test-SchemeExists (Get-GamePowerScheme $State))) { $State.GamePowerEnabled=$false }
+        if ($power -and -not (Get-GamePowerScheme $State)) {
+            # Save the intended GUID before creating a copy. Never touch the active plan.
+            $guid=[guid]::NewGuid().ToString()
+            $State.OwnedSchemes=@((@($State.OwnedSchemes)+@($State.GameScheme,$guid)) | Where-Object { $_ } | Select-Object -Unique)
+            Save-State
+            $r=Invoke-Native 'powercfg.exe' @('/duplicatescheme','8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c',$guid)
+            if ($r.Code -eq 0 -and (Test-SchemeExists $guid)) {
+                [void](Invoke-Native 'powercfg.exe' @('/changename',$guid,($BR.Tag+' Игра от сети')))
+                $State.GameScheme=$guid;$State.GamePowerEnabled=$true
+                Save-State
+            } else { Write-Host '  Высокая производительность недоступна на этом ПК. Модуль будет работать без переключения питания.' -ForegroundColor Yellow }
+        }
+        Register-GameRecoveryTask $State
+        $game=Join-Path $P3Root ($GameName+'.bat')
+        Register-P3Task $TaskGame $env:ComSpec ('/c ""'+$game+'""') $false 0 ($BR.Pack+' — игровой режим')
+        New-GameLink
+        if (-not $existing -or $State.Preset -eq 'GameOnly') {$State.RunStatus='Completed';$State.Finished=(Get-Date).ToString('o')}
+        $State.Version=$P3Version
+        Save-State
+        Add-BoostHistory 'system' 'Игровой модуль установлен' ('Версия '+$P3Version+' · отдельное питание '+$(if (Get-GamePowerScheme $State) {'подготовлено'} else {'выключено'}))
+        Write-Host '  Игровой модуль готов. Выбери игру в приложении или настрой список программ через пункт 10.' -ForegroundColor Green
+    } finally { Exit-BoostLock }
+    Wait-Key
+}
+
 function Set-GameOptions {
     Enter-BoostLock
     try {
-        $st=Read-Json $StateFile
+        $st=Read-BoostState
         if (-not $st -or $st.RolledBack) { Write-Host '  Сначала нужна активная установка BOOST.';Wait-Key;return }
         if (Test-Path -LiteralPath $GameFile) {[void](Game-Off $st)}
         $tool = Join-Path $P3Root ($GameName + '.bat')
-        if (-not (Test-Path -LiteralPath $tool) -or -not ([IO.File]::ReadAllText($tool, [Text.Encoding]::UTF8).Contains('# BOOST_GAME_OPTIONS_V2'))) { Write-Host '  Сначала обнови служебные скрипты пунктом 9. Настройки режима пока не менялись.'; Wait-Key; return }
+        if (-not (Test-Path -LiteralPath $tool) -or -not ([IO.File]::ReadAllText($tool, [Text.Encoding]::UTF8).Contains('# BOOST_AUTO_V1'))) { Write-Host '  Сначала обнови служебные скрипты пунктом 9. Настройки режима пока не менялись.'; Wait-Key; return }
         $found=@(Get-ClosableFound | Where-Object { $_ -notmatch 'iCUE|Armoury' })
         $n=0;$items=@($found | ForEach-Object {$n++;[pscustomobject]@{N=$n;Pre=$false;Text=$_}})
         $pick=@(Ask-Multi 'Что закрывать на время игры?' 'Пустой выбор ничего не закрывает. Автоматически обратно программы не запускаются.' $items)
@@ -5194,6 +5696,7 @@ function Set-GameOptions {
         Set-StateProp $st 'GameDownloadPercent' $downloads
         Register-GameRecoveryTask $st
         Save-StateObj $st
+        Add-BoostHistory 'system' 'Изменены параметры игрового режима' ('Закрывать · '+($st.GameClose -join ', ')+' / Лимит загрузок · '+$st.GameDownloadPercent+'%')
         Write-Host '  Параметры сохранены. Программы сейчас не закрывались.' -ForegroundColor Green
         Wait-Key
     } finally { Exit-BoostLock }
@@ -5304,8 +5807,50 @@ function Open-BoostTool([string]$Kind) {
     }
 }
 
+# Called only from the history menu. Keep both the previous file and the verified backup.
+function Restore-BoostState {
+    Enter-BoostLock
+    try {
+        try { return Read-BoostState }
+        catch { Write-Host ('  ' + $_.Exception.Message) -ForegroundColor Yellow }
+        $backup = $StateFile + '.bak'
+        $check = Read-StateDocument $backup
+        [void](Read-RegistryBackup)
+        $digest = (Get-FileHash -LiteralPath $backup -Algorithm SHA256 -ErrorAction Stop).Hash
+        if (Test-Path -LiteralPath $StateFile) {
+            $current = Get-Item -LiteralPath $StateFile -Force -ErrorAction Stop
+            if ($current.PSIsContainer -or ($current.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Нужен обычный файл состояния BOOST.' }
+            $data = $null
+            try { $data = Read-Json $StateFile } catch {}
+            if (($data.Product -and $data.Product -cne 'BOOST') -or ($data.Version -and $data.Version -notmatch '^3\.[01](?:\.\d+)?$')) {
+                throw 'Состояние создано другим продуктом или версией. Автоматическая замена недоступна.'
+            }
+        }
+        Write-Host ('  Найдена копия BOOST ' + $check.Version + ', последний запуск ' + $check.Runs[-1]) -ForegroundColor Yellow
+        if (-not (Ask 'Восстановить state.json из проверенной копии?' 'В ней могут отсутствовать последние изменения. Повреждённый файл сохранится отдельно. Настройки Windows останутся прежними.' 'Восстановить' 'Назад' 2)) { return $null }
+        $stamp = [guid]::NewGuid().ToString('N')
+        $temp = $StateFile + '.' + $stamp + '.tmp'
+        try {
+            [IO.File]::Copy($backup, $temp)
+            if ((Get-FileHash -LiteralPath $temp -Algorithm SHA256 -ErrorAction Stop).Hash -ne $digest) { throw 'Копия изменилась во время проверки.' }
+            [void](Read-StateDocument $temp)
+            if ([IO.File]::Exists($StateFile)) {
+                $saved = $StateFile + '.damaged-' + $stamp
+                [IO.File]::Replace($temp, $StateFile, $saved)
+                Write-Host ('  Прежний файл сохранён в ' + $saved)
+            } else { [IO.File]::Move($temp, $StateFile) }
+        } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+        return Read-BoostState
+    } finally { Exit-BoostLock }
+}
+
 function Show-BoostHistory {
-    $st = Read-Json $StateFile
+    try { $st = Read-BoostState }
+    catch {
+        try { $st = Restore-BoostState }
+        catch { Write-Host ('  Копия не восстановлена. ' + $_.Exception.Message) -ForegroundColor Yellow; Wait-Key; return }
+        if (-not $st) { return }
+    }
     if (-not $st) { Write-Host '  Сохранённой настройки пока нет.'; Wait-Key; return }
     Write-Host ('  Первый запуск: ' + $st.Created)
     $statuses = @{ Prepared='Подготовлен'; Applying='Выполняется'; Completed='Завершён'; Failed='Прерван с ошибкой' }
@@ -5339,7 +5884,7 @@ function Show-BoostLinks {
 function Update-InstalledTools {
     Enter-BoostLock
     try {
-        $st = Read-Json $StateFile
+        $st = Read-BoostState
         if (-not $st -or $st.RolledBack) { Write-Host '  Активная установка BOOST не найдена. Обновлять нечего.'; Wait-Key; return }
         Protect-BoostDirectory
         $saved = Join-Path $P3Root ('scripts-before-' + [guid]::NewGuid().ToString('N'))
@@ -5357,7 +5902,9 @@ function Update-InstalledTools {
             }
             throw ('Обновление скриптов не удалось; прежние файлы возвращены. Резерв: ' + $saved)
         }
-        Write-Host ('  Откат, игровой режим и самопроверка обновлены до ' + $P3Version + '. Настройки Windows и исходный бэкап не менялись.') -ForegroundColor Green
+        try { Register-GameRecoveryTask $st }
+        catch { throw ('Скрипты обновлены, но задачи игрового режима не зарегистрированы. Повтори пункт 9. ' + $_.Exception.Message) }
+        Write-Host ('  Служебные скрипты обновлены до ' + $P3Version + '. Обновлены задачи игрового режима. Исходный бэкап сохранён.') -ForegroundColor Green
         Write-Host ('  Предыдущие скрипты сохранены: ' + $saved)
         Wait-Key
     } finally { Exit-BoostLock }
@@ -5423,7 +5970,7 @@ function Set-AfterReportTask([bool]$Enabled) {
 function Set-AfterReportPreference([bool]$Enabled) {
     Enter-BoostLock
     try {
-        $st = Read-Json $StateFile
+        $st = Read-BoostState
         if (-not $st -or $st.RolledBack) { throw 'Активная установка BOOST не найдена' }
         $previous = @((Get-AfterReportTask) | Where-Object { [string]$_.State -ne 'Disabled' }).Count -gt 0
         try {
@@ -5672,14 +6219,14 @@ function Main {
     }
     Set-ConsoleLook
     $choice = 0
-    if ($env:P3_ARG -match '^(1|2|4|5|6|7|9|10|12|13|14|15)$') { $choice = [int]$env:P3_ARG }
+    if ($env:P3_ARG -match '^(1|2|4|5|6|7|9|10|12|13|14|15|16)$') { $choice = [int]$env:P3_ARG }
     while ($true) {
         if ($choice -eq 0) {
             Show-Banner
-            $choice = Ask-Opt 'Что сделать?' 'Проверка ПК не меняет настройки. Автонастройка предлагает набор, который можно поправить.' @('Настроить автоматически', 'Настроить вручную', 'Проверить ПК', 'История и откат', 'Игровой режим', 'Самопроверка', 'Ссылки автора', 'Выход', 'Обновить служебные скрипты из этой версии', 'Параметры игрового режима', 'Программы и гайды', 'Отчёт после перезагрузки — вкл/выкл', 'Обновить сам пак', 'TWEAK CHECK — проверить изменения Windows', 'Настроить одну игру') 1
+            $choice = Ask-Opt 'Что сделать?' 'Проверка ПК не меняет настройки. Автонастройка предлагает набор, который можно поправить.' @('Настроить автоматически', 'Настроить вручную', 'Проверить ПК', 'История и откат', 'Игровой режим', 'Самопроверка', 'Ссылки автора', 'Выход', 'Обновить служебные скрипты из этой версии', 'Параметры игрового режима', 'Программы и гайды', 'Отчёт после перезагрузки — вкл/выкл', 'Обновить сам пак', 'TWEAK CHECK — проверить изменения Windows', 'Настроить одну игру', 'Установить только игровой модуль') 8
         }
         $env:P3_ARG = [string]$choice
-        if (@(1, 2, 4, 5, 6, 9, 10, 12, 13) -contains $choice) {
+        if (@(1, 2, 4, 5, 6, 9, 10, 12, 13, 16) -contains $choice) {
             if (-not (Test-Admin)) { Request-Admin; return 0 }
             if (-not (Test-SameUser)) { return (Stop-Nothing 'Запусти BOOST из своей учётной записи Windows.') }
         }
@@ -5705,6 +6252,7 @@ function Main {
             12 { Show-AfterReportOptions }
             13 { if (Show-PackUpdater) { return 0 } }
             14 { Show-TweakChecker }
+            16 { Install-GameModule }
             15 { try { Show-SingleGame } catch { Write-Host ('  ' + $_.Exception.Message) -ForegroundColor Yellow; Wait-Key } }
         }
         $choice = 0

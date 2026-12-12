@@ -17,7 +17,7 @@ function MustFail($Action,$Pattern) {
 }
 Import-FixtureFunctions $source @('Test-SameUser','Install-Program','Get-OneDriveInfo','Select-FrameLimit')
 $common=[regex]::Match($source,"(?ms)^\x24CommonCode = @'\r?\n(.*?)^'@").Groups[1].Value
-Import-FixtureFunctions $common @('Read-Json','Read-RegistryBackup','Write-BoostTextAtomic')
+Import-FixtureFunctions $common @('Read-Json','Read-BoostState','Read-StateDocument','Read-RegistryBackup','Write-BoostTextAtomic')
 $rollback=[regex]::Match($source,"(?ms)^\x24RollbackBody = @'\r?\n(.*?)^'@").Groups[1].Value
 Import-FixtureFunctions $rollback @('Main')
 $work=[IO.Path]::Combine([IO.Path]::GetTempPath(),('p3r-'+[guid]::NewGuid().ToString('N')))
@@ -29,7 +29,7 @@ try {
     Write-BoostTextAtomic $scriptFile 'second'
     Verify (([IO.File]::ReadAllText($scriptFile) -ceq 'second') -and ([IO.File]::ReadAllText($scriptFile+'.bak') -ceq 'first')) 'atomic replacement keeps prior helper'
     $StateFile=Join-Path $work 'state.json'; $RegFile=Join-Path $work 'registry.json'
-    Write-BoostTextAtomic $StateFile '{"RolledBack":false}'
+    Write-BoostTextAtomic $StateFile '{"Product":"BOOST","Version":"3.0.18","Created":"2026-11-27T15:00:00Z","Runs":["2026-11-27T15:00:00Z"],"RolledBack":false}'
     function Test-Admin { return $true }
     function Enter-BoostLock {}
     function Ask($question) { return $question -like 'Откатываем*' }
@@ -38,6 +38,7 @@ try {
     function Section {}
     function Wait-Key {}
     function Write-LogFile {}
+    function Add-BoostHistory {}
     function Log($kind,$message) { if ($kind -eq 'ERR') { $script:Count.ERR++ } }
     $script:Count=@{ERR=0}
     MustFail { Main } 'бэкап реестра'

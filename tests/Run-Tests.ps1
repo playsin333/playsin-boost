@@ -50,7 +50,7 @@ try {
     Assert (@($plan | Where-Object { $_.Id -eq 'nvidia' }).Count -eq 0) 'NVIDIA omitted on AMD machine'
     Assert (@($plan | Where-Object { $_.Pre -and $_.Id -in @('security','network','apps','cleanup','timer') }).Count -eq 0) 'default preset avoids additional/removal blocks'
     $max = @(Get-BoostPlan @{IsNvidia=$true;IsAmdGpu=$true} 'Max')
-    Assert ($max.Count -eq 26 -and @($max | Where-Object { -not $_.Pre }).Count -eq 0) 'all 26 original/split blocks available in maximum'
+    Assert ($max.Count -eq 26 -and (@($max | Where-Object { -not $_.Pre }).Id -join ',') -eq 'security,timer,cleanup') 'maximum keeps all blocks available, without preselecting security, boot timers or cleanup'
     $game = @(Get-BoostPlan $sys 'Gaming' | Where-Object { $_.Pre })
     Assert (@($game.Id) -contains 'video' -and @($game.Id) -contains 'game-profiles' -and @($game.Id) -notcontains 'amd') 'gaming preset selects Windows/game profiles without global driver quality changes'
     $script:BoostCatalog = $max
@@ -157,7 +157,7 @@ try {
     function Add-MpPreference { throw 'report must never add exclusions' }
     function Get-MpPreference { return @{ScanAvgCPULoadFactor=50;ExclusionPath=@()} }
     $StateFile=Join-Path $work 'check-state.json'; $RegFile=Join-Path $work 'check-registry.json'
-    Write-JsonAtomic $StateFile @{RolledBack=$false;RemovedPkgs=@('App');Tasks=@('\Test\|Task');DefenderSet=$true;DefExcl=@('C:\Games')}
+    Write-JsonAtomic $StateFile @{Product='BOOST';Version='3.0.18';Created='2026-11-27T15:00:00Z';Runs=@('2026-11-27T15:00:00Z');RolledBack=$false;RemovedPkgs=@('App');Tasks=@('\Test\|Task');DefenderSet=$true;DefExcl=@('C:\Games')}
     Write-JsonAtomic $RegFile @{Items=@(@{Path='HKCU\Test';Name='V';NewKind='DWord';NewValue=1;Note='test'})}
     $snapshot=[IO.File]::ReadAllText($StateFile)
     $result=Main

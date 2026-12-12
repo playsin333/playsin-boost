@@ -90,14 +90,17 @@ Check ($r.Errors -gt 0 -and $r.Data -eq 'current') 'failed NVIDIA service stop p
 $r=Nvidia-Case '1.0' $false
 Check ($r.Errors -eq 0 -and $r.Data -eq 'original' -and $r.Starts -eq 1) 'compatible NVIDIA rollback copies verified backup and restarts service'
 # Updating existing tools must never reapply Windows settings or replace initial backups.
-$P3Root=Join-Path $work 'update-existing'
+# Keep headroom for nested tool filenames on Windows PowerShell 5.1.
+$P3Root=Join-Path $work 'u'
 [void][IO.Directory]::CreateDirectory($P3Root)
 $StateFile=Join-Path $P3Root 'state.json'
-Write-JsonAtomic $StateFile @{RolledBack=$false;Original='keep'}
+Write-JsonAtomic $StateFile @{Product='BOOST';Version='3.0.18';Created='2026-11-27T15:00:00Z';Runs=@('2026-11-27T15:00:00Z');RolledBack=$false;Original='keep'}
 $stateBefore=[IO.File]::ReadAllText($StateFile)
 $toolNames=@(($RollbackName+'.bat'),($GameName+'.bat'),($CheckName+'.bat'))
 foreach ($name in $toolNames) {[IO.File]::WriteAllText((Join-Path $P3Root $name),'old')}
 function Protect-BoostDirectory {}
+function Register-P3Task {}
+function Register-GameRecoveryTask {}
 function Wait-Key {}
 function Install-Nested { [IO.File]::WriteAllText((Join-Path $P3Root $toolNames[0]),'partial');return $false }
 $failed=$false;try {Update-InstalledTools} catch {$failed=$true}

@@ -12,7 +12,7 @@ function Import-TestFunctions($Tree,$Names) {
 Import-TestFunctions $ast @('Get-GpuPreference','Get-SingleGameGpu','Set-SingleGameGpu','Get-SingleGameBackup','Get-SingleGameValue','Save-SingleGameValue','Show-SingleGame')
 $common = [regex]::Match($source,"(?ms)^\x24CommonCode = @'\r?\n(.*?)^'@").Groups[1].Value
 $shared = [Management.Automation.Language.Parser]::ParseInput($common,[ref]$tokens,[ref]$errors)
-Import-TestFunctions $shared @('Read-Json','Write-JsonAtomic','Write-BoostTextAtomic')
+Import-TestFunctions $shared @('Read-Json','Write-JsonAtomic','Write-BoostTextAtomic','Add-BoostHistory')
 $Utf8NoBom = New-Object Text.UTF8Encoding($false)
 $oldLocal = $env:LOCALAPPDATA
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())

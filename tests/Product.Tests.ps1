@@ -96,8 +96,10 @@ Game-On @{GameClose=@('Zoom');GameForceClose=$true;GamePurge=$false;GameScheme='
 Check ($script:Forced -eq 1) 'explicit force-close option retains original game-mode capability'
 # Editing options changes only game preferences in state, without closing applications.
 $P3Root=Join-Path $work 'options';[void][IO.Directory]::CreateDirectory($P3Root)
-$StateFile=Join-Path $P3Root 'state.json';Write-JsonAtomic $StateFile @{RolledBack=$false;InitialBackupMarker='keep';AfterReportEnabled=$true}
-[IO.File]::WriteAllText((Join-Path $P3Root ($GameName+'.bat')), '# BOOST_GAME_OPTIONS_V1 # BOOST_GAME_OPTIONS_V2')
+$StateFile=Join-Path $P3Root 'state.json';Write-JsonAtomic $StateFile @{Product='BOOST';Version='3.0.18';Created='2026-11-27T15:00:00Z';Runs=@('2026-11-27T15:00:00Z');RolledBack=$false;InitialBackupMarker='keep';AfterReportEnabled=$true}
+[IO.File]::WriteAllText((Join-Path $P3Root ($GameName+'.bat')), '# BOOST_GAME_OPTIONS_V1 # BOOST_GAME_OPTIONS_V2 # BOOST_AUTO_V1')
+function Register-P3Task {}
+function Get-GameDownloadPolicy {return $null}
 function Get-ClosableFound {return @('Zoom')}
 function Ask-Multi {return @(1)}
 function Ask($Question) {return ($Question -like 'Сохранить настройки*')}

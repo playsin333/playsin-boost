@@ -3,6 +3,8 @@ $repo=Split-Path -Parent $PSScriptRoot
 $work=Join-Path ([IO.Path]::GetTempPath()) ('boost-tuning-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($work)
 $oldEnv=@($env:P3_NOMAIN,$env:P3_SELF,$env:SystemDrive,$env:ProgramData,$env:SystemRoot,$env:P3_ARG)
+# Windows PowerShell may need the real SystemRoot to resolve the JSON cmdlets.
+[void](@{warmup=1} | ConvertTo-Json | ConvertFrom-Json)
 $script:TuningChecks=0
 function Verify($Condition,$Message) {if (-not $Condition) {throw ('FAIL: '+$Message)};$script:TuningChecks++;Write-Host ('PASS: '+$Message)}
 function Import-BodyFunctions($Body) {
@@ -120,7 +122,7 @@ try {
     Verify ($script:RtssWrites -eq $before -and $Chk.Kept -eq 1) 'automatic RTSS drift check never repairs a later user cap'
     $Auto=$false;Check-RtssFrameLimit $rtssState
     Verify ($script:RtssValue -eq 144 -and $Chk.Fixed -eq 1 -and (Read-Json $StateFile).RtssFrameLimit.Old -eq 75) 'manual RTSS repair restores requested cap while retaining original rollback value'
-    # Actual GPU preference path preserves adjacent fields for all detected games.
+    # General video settings must not override an unselected game's GPU preference.
     $script:Registry=@{};$script:RawWrites=0;$RegBackup=New-Object Collections.ArrayList;$RegIndex=@{};$State=@{}
     $profileKey='HKCU\Software\Microsoft\DirectX\UserGpuPreferences'
     Set-RawReg $profileKey 'C:\Games\one.exe' 'String' 'Other=keep;GpuPreference=1;AutoHDREnable=0;'
@@ -128,7 +130,9 @@ try {
     function Get-HagsCapability {return @{Known=$false;Supported=$false;Enabled=$false}}
     Invoke-VideoTweaks @{HasDGpu=$true;MultiGpu=$true;IsWin11=$false;Build=26200;Main=@{Pnp='PCI\GPU'}} 'Strong' @{} @{KeepCapture=$true;MsiTweaks=$false}
     $profile=(Get-RegValue $profileKey 'C:\Games\one.exe').Value
-    Verify ($profile -eq 'Other=keep;AutoHDREnable=0;GpuPreference=2;') 'legacy bulk GPU path preserves unrelated fields like per-game path'
+    Verify ($profile -eq 'Other=keep;GpuPreference=1;AutoHDREnable=0;') 'general video settings leave the game untouched'
+    Invoke-GameProfiles @(@{Path='C:\Games\one.exe';PreferGpu=$true;HighPriority=$false})
+    Verify ((Get-RegValue $profileKey 'C:\Games\one.exe').Value -eq 'Other=keep;AutoHDREnable=0;GpuPreference=2;') 'explicit profile preserves unrelated fields'
     Verify ($null -eq (Get-RegValue 'HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode')) 'unknown HAGS capability never forces a registry override'
     function Get-HagsCapability {return @{Known=$true;Supported=$true;Enabled=$false}}
     Invoke-VideoTweaks @{HasDGpu=$false;IsWin11=$false;Build=26200;Main=@{Pnp='PCI\GPU'}} 'Strong' @{} @{KeepCapture=$true;MsiTweaks=$false}
@@ -186,7 +190,10 @@ try {
     $script:Scheduled=@()
     function Register-P3Task($Name,$Exe,$Arguments,$AtLogon,$Delay,$Description) {$script:Scheduled+=@{Name=$Name;Arguments=$Arguments;AtLogon=$AtLogon}}
     Register-GameRecoveryTask @{GameScheme='';GameDownloadPercent=10}
-    Verify ($script:Scheduled.Count -eq 1 -and $script:Scheduled[0].AtLogon -and $script:Scheduled[0].Arguments -like '*EncodedCommand*') 'bandwidth-only game mode registers login recovery without requiring a game power scheme'
+    Verify ($script:Scheduled.Count -eq 2 -and $script:Scheduled[0].AtLogon -and $script:Scheduled[0].Arguments -like '*EncodedCommand*' -and -not $script:Scheduled[1].AtLogon) 'bandwidth-only game mode registers login recovery and on-demand auto mode'
+    $script:Scheduled=@()
+    Register-GameRecoveryTask @{}
+    Verify ($script:Scheduled.Count -eq 2 -and $script:Scheduled[0].Name -eq $TaskReset -and $script:Scheduled[1].Name -eq $TaskAuto) 'manual reset is available even without power and download limits'
     # Real temporary JSON journal + a simulated registry, including partial failures and crash reset.
     Import-BodyFunctions $GameBody
     $StateFile=Join-Path $P3Root 'state.json';$GameFile=Join-Path $P3Root 'game.json';$GameFlag=Join-Path $P3Root 'stop.flag'
@@ -230,7 +237,7 @@ try {
     Verify ($failed -and $script:RawWrites -eq $before) 'game journal failure prevents the first transient mutation'
     Set-Item Function:Write-JsonAtomic $originalAtomic
     # Reset path runs on login only for a retained journal and does not reapply optimization.
-    $reset=@{GameScheme='';GameDownloadPercent=10;GameClose=@();GamePurge=$false;RamGB=32}
+    $reset=@{Product='BOOST';Version='3.0.18';Created='2026-11-27T15:00:00Z';Runs=@('2026-11-27T15:00:00Z');RolledBack=$false;GameScheme='';GameDownloadPercent=10;GameClose=@();GamePurge=$false;RamGB=32}
     Write-JsonAtomic $StateFile $reset;Game-On $reset
     $script:Locks=0;$script:ResetLogs=0
     function Enter-BoostLock {$script:Locks++}

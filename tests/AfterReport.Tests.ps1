@@ -32,7 +32,7 @@ try {
     Check (-not $script:Exists -and $script:Removed -eq 1) 'disabling removes previous report task'
     Set-AfterReportTask $false
     Check (-not $script:Exists -and $script:Removed -eq 1) 'disabling an absent report is idempotent'
-    Write-JsonAtomic $StateFile @{RolledBack=$false;Initial='keep';AfterReportEnabled=$false}
+    Write-JsonAtomic $StateFile @{Product='BOOST';Version='3.0.18';Created='2026-11-27T15:00:00Z';Runs=@('2026-11-27T15:00:00Z');RolledBack=$false;Initial='keep';AfterReportEnabled=$false}
     Set-AfterReportPreference $true
     Check ((Read-Json $StateFile).AfterReportEnabled -and (Read-Json $StateFile).Initial -eq 'keep') 'enabling persists preference without replacing other state'
     Set-AfterReportPreference $false
@@ -61,7 +61,7 @@ try {
         function Test-Admin {return $true}
         function Set-NoQuickEdit {}
         function Show-Head {}
-        function Read-Json {return [pscustomobject]@{RolledBack=$false;AfterReportEnabled=$false}}
+        function Read-Json {return [pscustomobject]@{Product='BOOST';Version='3.0.18';Created='2026-11-27T15:00:00Z';Runs=@('2026-11-27T15:00:00Z');RolledBack=$false;AfterReportEnabled=$false}}
         function Write-Measure {throw 'disabled task must not measure'}
         function Show-DriftReport {throw 'disabled task must not report'}
         Main
@@ -85,7 +85,7 @@ try {
         function Show-DriftReport {$script:Reports++}
         Main
     }
-    Write-JsonAtomic $StateFile @{RolledBack=$false;Initial='keep';AfterReportEnabled=$true}
+    Write-JsonAtomic $StateFile @{Product='BOOST';Version='3.0.18';Created='2026-11-27T15:00:00Z';Runs=@('2026-11-27T15:00:00Z');RolledBack=$false;Initial='keep';AfterReportEnabled=$true}
     $script:Exists=$true;$script:Measurements=0;$script:Reports=0
     [void](Run-AutoAttempt);[void](Run-AutoAttempt)
     Check ($script:Measurements -eq 1 -and $script:Reports -eq 1) 'two automatic starts produce only one report'
@@ -94,17 +94,17 @@ try {
     Set-AfterReportPreference $true
     [void](Run-AutoAttempt);[void](Run-AutoAttempt)
     Check ($script:Reports -eq 2 -and -not $script:Exists) 'explicit rearm permits exactly one further report'
-    Write-JsonAtomic $StateFile @{RolledBack=$false;AfterReportEnabled=$true}
+    Write-JsonAtomic $StateFile @{Product='BOOST';Version='3.0.18';Created='2026-11-27T15:00:00Z';Runs=@('2026-11-27T15:00:00Z');RolledBack=$false;AfterReportEnabled=$true}
     $script:Exists=$true;$script:Measurements=0;$script:Reports=0
     $failed=$false;try {[void](Run-AutoAttempt $true)} catch {$failed=$true}
     [void](Run-AutoAttempt)
     Check ($failed -and $script:Measurements -eq 1 -and -not $script:Exists) 'report failure does not cause a new report on every login'
-    Write-JsonAtomic $StateFile @{RolledBack=$false;AfterReportEnabled=$true}
+    Write-JsonAtomic $StateFile @{Product='BOOST';Version='3.0.18';Created='2026-11-27T15:00:00Z';Runs=@('2026-11-27T15:00:00Z');RolledBack=$false;AfterReportEnabled=$true}
     $script:Exists=$true;$script:DeleteFails=$true;$script:Measurements=0;$script:Reports=0
     [void](Run-AutoAttempt);[void](Run-AutoAttempt)
     Check ($script:Reports -eq 1 -and $script:Exists -and -not (Read-Json $StateFile).AfterReportEnabled) 'failed task deletion still cannot repeat a consumed report'
     $script:DeleteFails=$false
-    Write-JsonAtomic $StateFile @{RolledBack=$false;AfterReportEnabled=$true}
+    Write-JsonAtomic $StateFile @{Product='BOOST';Version='3.0.18';Created='2026-11-27T15:00:00Z';Runs=@('2026-11-27T15:00:00Z');RolledBack=$false;AfterReportEnabled=$true}
     $script:Exists=$true;$script:Measurements=0
     $originalSave=(Get-Command Save-StateObj).ScriptBlock
     function Save-StateObj {throw 'disk full'}

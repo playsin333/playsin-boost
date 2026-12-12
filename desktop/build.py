@@ -1,4 +1,4 @@
-"""Build the standalone x64 Windows test application with the pinned Microsoft WebView2 SDK."""
+"""Build the standalone x64 Windows application with the pinned Microsoft WebView2 SDK."""
 import argparse
 import base64
 import hashlib
@@ -17,7 +17,7 @@ VERSION = "1.0.2903.40"
 DIGEST = "ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74"
 DLLS = ["Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll"]
 MANIFEST = """<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-<assemblyIdentity name="PlaysinBoost" version="3.0.18.0" processorArchitecture="amd64" type="win32"/>
+<assemblyIdentity name="PlaysinBoost" version="3.1.0.0" processorArchitecture="amd64" type="win32"/>
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
 <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application></compatibility>
 <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application>
@@ -38,7 +38,7 @@ def interface():
     icon = base64.b64encode((HERE/"playsin-boost.png").read_bytes()).decode("ascii")
     html = html.replace('<i class="mark"></i>', f'<img class="brand-icon" alt="" src="data:image/png;base64,{icon}">')
     html = html.replace('class="wordmark" href="#home"', 'class="wordmark" href="#home" aria-label="playsin boost — Главная"')
-    html = html.replace("Деморежим · 3.0.18","Версия 3.0.18")
+    html = html.replace("Деморежим · 3.0.18","Версия 3.1.0")
     html = html.replace("Завершить просмотр","Выход")
     html = html.replace("PLAYSIN BOOST — Моно","playsin boost").replace(" — PLAYSIN BOOST"," — playsin boost")
     html = html.replace("</style>", (HERE/"desktop.css").read_text("utf-8")+"</style>")
@@ -91,12 +91,13 @@ def build(out,sdk):
         make_worker(folder)
         (folder/"interface.html").write_text(interface(),encoding="utf-8")
         (folder/"app.manifest").write_text(MANIFEST,encoding="utf-8")
-        resources = DLLS+["WebView2Loader.dll","notices.txt","interface.html","profile.ps1","tray-on.ico"]
+        (folder/"launcher.sha256").write_bytes(hashlib.sha256((ROOT/"PLAYSIN BOOST 3.0.bat").read_bytes()).digest())
+        resources = DLLS+["launcher.sha256","WebView2Loader.dll","notices.txt","interface.html","profile.ps1","tray-on.ico"]
         binary=folder/"playsin boost.exe"
         subprocess.run([str(csc),"/nologo","/optimize+","/target:winexe","/platform:x64","/codepage:65001",
                         "/win32icon:logo.ico","/win32manifest:app.manifest","/out:"+str(binary),
                         "/r:System.Windows.Forms.dll","/r:System.Drawing.dll","/r:System.Web.Extensions.dll","/r:System.Management.dll","/r:"+str(powershell)]
-                       +["/r:"+dll for dll in DLLS]+["/resource:"+n+","+n for n in resources]+[str(HERE/n) for n in ("App.cs","Tray.cs","InstalledGameMode.cs")],cwd=folder,check=True)
+                       +["/r:"+dll for dll in DLLS]+["/resource:"+n+","+n for n in resources]+[str(HERE/n) for n in ("App.cs","Tray.cs","InstalledGameMode.cs","AutomaticMode.cs","Library.cs","Diagnostics.cs")],cwd=folder,check=True)
         os.replace(binary,out)
     print(out)
 

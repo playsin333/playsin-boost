@@ -75,3 +75,79 @@ select, input[type=number], input[type=text], input[type=search] { background: v
     }
     .navgroup a.active, .tabs button[aria-pressed=true] { color: Highlight; }
 }
+
+/* Desktop status, game library, diagnostics and local event history. */
+.stage { --good: #8cdfbf; --warn: #f3c780; --panel: #101010; overflow-wrap: anywhere; }
+.stage :is(.headline,.linkrow,.row,.choice) > :first-child { min-width: 0; }
+.stage :is(.btn,.solid,select) { max-width: 100%; }
+.stage .btn:hover:not(:disabled) { background: #222; }
+.stage .linkrow .tail { flex: none; }
+.statebar, .savegroup { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.statebar { padding: 18px 0; color: var(--mute); font-size: 14px; }
+.highlight { background: var(--panel); padding: 19px 22px; color: var(--fg); font-weight: 600; }
+.highlight > .badge { margin-left: auto; }
+.highlight > .icon:last-child { width: 16px; color: var(--mute); }
+.badge {
+    display: inline-flex; align-items: center; gap: 7px; color: #b7b7b7;
+    font: 500 13px/1.4 "Segoe UI", sans-serif;
+}
+.badge::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge.ok { color: var(--good); }
+.warn, .badge.warn { color: var(--warn); }
+.homegrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0 18px; }
+.homegrid > a, .emptygames { background: var(--panel); padding: clamp(18px, 2vw, 32px); }
+.homegrid .icon, .emptygames .icon { width: 30px; height: 30px; margin-bottom: 24px; }
+.homegrid h2, .emptygames h2 { font-size: 21px; margin: 0 0 6px; }
+.homegrid > a:is(:hover,:focus-visible), .highlight:is(:hover,:focus-visible) { background: #1b1b1b; }
+.emptygames { margin: 22px 0; text-align: center; }
+.emptygames .sub { margin: 0 auto; max-width: 440px; }
+.notice, .running {
+    background: var(--panel); padding: 14px 18px; margin: 14px 0;
+    border-left: 2px solid currentColor; white-space: pre-line; font-size: 14px;
+}
+.running { color: var(--mute); }
+.subchoices { margin-left: 29px; }
+.stage .subchoices .choice { padding: 10px 0; }
+.stage:has(.savegroup) { padding-top: 16px; }
+.stage:has(.savegroup) .back { margin-bottom: 10px; }
+.stage:has(.savegroup) h1 { font-size: clamp(29px, 3.2vw, 42px); }
+.stage:has(.savegroup) .headline { padding-bottom: 16px; margin-bottom: 4px; }
+.stage:has(.savegroup) .section { margin-top: 20px; }
+.stage .savegroup {
+    position: sticky; bottom: -1px; background: var(--bg); margin-top: 10px;
+    padding: 14px 0; z-index: 1;
+}
+.stage .savegroup:has([data-local=apply]:enabled) { box-shadow: 0 -12px 12px -8px var(--bg); }
+.stage :is(input, select) { scroll-margin-block-end: 110px; }
+@media (max-height: 480px), (max-width: 620px) {
+    .stage .savegroup { position: static; }
+}
+.stage [aria-invalid=true] { outline: 1px solid var(--warn); color: var(--warn); }
+.stage details { margin: 24px 0; font-size: 14px; color: var(--mute); }
+.stage summary { width: fit-content; cursor: pointer; }
+.stage summary:hover { color: var(--fg); }
+.stage .fine { margin: 14px 0; font-size: 13px; }
+.finding, .timeline article { display: grid; align-items: baseline; gap: 12px 20px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.finding { grid-template-columns: 105px 1fr minmax(100px, 23%); }
+.finding strong { font-size: 14px; text-align: right; font-weight: 550; font-variant-numeric: tabular-nums; }
+.finding p, .timeline p { margin: 5px 0 0; }
+.timeline article { grid-template-columns: 145px 1fr; }
+.timeline time { display: block; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--mute); margin-bottom: 5px; }
+.timeline p:not(.sub) { font-size: 14px; color: #d3d3d3; }
+@media (max-width: 940px) {
+    .finding { grid-template-columns: 1fr auto; align-items: center; }
+    .finding > div { grid-column: 1 / -1; grid-row: 2; }
+    .stage .row, .stage .headline { flex-wrap: wrap; }
+    .stage .row > div { flex: 1 1 225px; }
+    .stage .headline > div { flex: 1 1 260px; }
+    .timeline article { grid-template-columns: 1fr; gap: 7px; }
+    .timeline time { display: inline; margin-right: 14px; }
+}
+@media (max-width: 720px) {
+    .homegrid { grid-template-columns: 1fr; }
+    .homegrid .icon { float: left; margin: 2px 15px 6px 0; }
+    .homegrid .sub { margin-left: 45px; }
+    .highlight { padding: 15px 12px; gap: 9px; }
+    .highlight > .icon:last-child { display: none; }
+    .stage .subchoices { margin-left: 12px; }
+}

@@ -2,6 +2,12 @@
 
 Пункт 13 проверяет публичный канал, затем после одного подтверждения скачивает и проверяет ZIP. Новая версия устанавливается рядом; прежняя папка и резервные данные сохраняются. При недоступном канале можно явно выбрать локальный ZIP. Пункт 9 обновляет служебные скрипты, а не сам BAT; повторное применение настройки для этого не требуется.
 
+## Переход на 3.1.0
+
+Выключи игровой режим и закрой прежнюю версию через меню значка в трее. При ручном переходе с 3.0.18 распакуй [полный ZIP 3.1.0](https://github.com/playsin333/playsin-boost/raw/refs/heads/main/releases/v3.1.0/PLAYSIN-BOOST-3.1.0.zip) рядом со старой папкой. Запусти новый `PLAYSIN BOOST 3.0.bat`. Если служебные скрипты установлены, выбери **9** и проверь результат. После обновления через **13** активная установка может открыть этот пункт автоматически. Если нужен только игровой модуль с нуля, выбери **16**.
+
+Открой `playsin boost.exe` из новой папки. Для консольных команд приложение проверяет SHA256 соседнего BAT. Смена только EXE или одного BAT может сделать команды недоступными. Сохрани `C:\PLAYSIN333` и данные профилей. [Подробная инструкция](QUICKSTART.md#переход-со-старой-версии).
+
 ## Источник
 
 `PLAYSIN-BOOST-update-source.json`:
@@ -13,8 +19,11 @@
 
 ## Сборка
 
+Перед упаковкой на Windows пересобери приложение после последних правок BAT. Для него нужны Python с Pillow, компилятор C# и WebView2 SDK, который сценарий сборки может получить сам или через параметр `--sdk`. При сборке в EXE попадают функции профилей и хеш файла BAT. Используй BAT в UTF-8 без BOM с окончаниями строк CRLF, как в ZIP.
+
 ```text
-python tools/package.py releases/v3.0.18/PLAYSIN-BOOST-3.0.18.zip --sync-metadata --check-metadata --archive-url https://raw.githubusercontent.com/playsin333/playsin-boost/main/releases/v3.0.18/PLAYSIN-BOOST-3.0.18.zip --release-manifest boost-release.json
+python desktop/build.py
+python tools/package.py releases/v3.1.0/PLAYSIN-BOOST-3.1.0.zip --sync-metadata --check-metadata --archive-url https://raw.githubusercontent.com/playsin333/playsin-boost/main/releases/v3.1.0/PLAYSIN-BOOST-3.1.0.zip --release-manifest boost-release.json
 python tools/verify_release.py
 ```
 

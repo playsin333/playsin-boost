@@ -37,6 +37,14 @@ jobs:
         run: '& tests/GameDiscovery.Tests.ps1'
       - name: Verify single-game selection, isolation and restore
         run: '& tests/SingleGame.Tests.ps1'
+      - name: Verify game detection, automatic profiles and recovery
+        run: '& tests/Game31.Tests.ps1'
+      - name: Verify standalone module installation and updates
+        run: '& tests/Module31.Tests.ps1'
+      - name: Verify backup and rollback safeguards
+        run: '& tests/Safety31.Tests.ps1'
+      - name: Compile and run isolated desktop tests
+        run: '& desktop/tests/Test-Desktop.ps1'
       - name: Verify recovery and installer regressions
         run: '& tests/Recovery.Tests.ps1'
       - name: Verify mocked setup, rollback and checker

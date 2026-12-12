@@ -65,13 +65,13 @@
 const source=JSON.parse(document.querySelector('#source').textContent);
 const {blocks,guides}=source;
 const pages={
- home:'Главная',pc:'Мой ПК',presets:'Автонастройка',manual:'Ручная настройка',memory:'Память и диск',background:'Фон и приложения',graphics:'Игры и устройства',system:'Служебные параметры',plan:'План настройки',result:'Результат',library:'Мои игры',game:'Профиль игры',mode:'Игровой режим','mode-options':'Параметры режима',history:'История',rollback:'Откат',selfcheck:'Самопроверка',after:'Отчёт после входа',checker:'Tweak Check',guides:'Программы и гайды'
+ home:'Главная',pc:'Мой ПК',presets:'Настройка',manual:'Ручная настройка',memory:'Память и диск',background:'Фон и приложения',graphics:'Игры и устройства',system:'Служебные параметры',plan:'План настройки',result:'Результат',library:'Мои игры',game:'Профиль игры',mode:'Игровой режим','mode-options':'Параметры режима',history:'История',rollback:'Откат',selfcheck:'Диагностика',after:'Отчёт после входа',checker:'Tweak Check',guides:'Программы и гайды'
 };
 guides.forEach((g,i)=>pages['guide-'+i]=g.name);
 Object.assign(pages,{updates:'Обновление BOOST','tools-update':'Служебные скрипты',about:'Ссылки автора',exit:'Выход'});
 const groups=[
  ['Рабочее место',[['home','Главная'],['pc','Мой ПК'],['presets','Настройка'],['library','Мои игры'],['mode','Игровой режим']]],
- ['Обслуживание',[['history','История и откат'],['selfcheck','Диагностика'],['guides','Гайды'],['updates','Обновления'],['about','Об авторе']]]
+ ['Обслуживание',[['history','История'],['selfcheck','Диагностика'],['guides','Гайды'],['updates','Обновления'],['about','Об авторе']]]
 ];
 const icons={
  home:'<path d="m2.8 10.5 8-7a1.8 1.8 0 0 1 2.4 0l8 7M5 9v10.5a1 1 0 0 0 1 1h3.5v-6.8h5v6.8H18a1 1 0 0 0 1-1V9"/>',
