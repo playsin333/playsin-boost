@@ -3,13 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Collections;
-using System.Globalization;
-using System.Text.RegularExpressions;
 using System.Linq;
 using System.Threading;
 using System.Runtime.InteropServices;
-using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 internal sealed class Finding
@@ -20,7 +16,7 @@ internal sealed class Finding
     public string advice {get;set;}
 }
 
-internal static class Diagnostics
+internal static partial class Diagnostics
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct MemoryStatus
@@ -105,58 +101,29 @@ internal static class Diagnostics
                 if(value!=null)return Result("warn","Ожидается перезапуск","Заверши работу с файлами и перезагрузи ПК перед новой настройкой.");
         return Result("ok","Нет запросов","В двух проверенных разделах Центра обновления и обслуживания перезагрузка не запрошена.");
     }
-    private static bool ValidDate(object stamp)
-    {
-        DateTime date;
-        return stamp is DateTime || DateTime.TryParse(stamp as string,CultureInfo.InvariantCulture,DateTimeStyles.RoundtripKind,out date);
-    }
-    private static bool ValidState(Dictionary<string,object> data)
-    {
-        if(!Object.Equals(data["Product"],"BOOST")||!(data["RolledBack"] is bool)
-            ||!Regex.IsMatch(data["Version"] as string??"", @"^3\.[01](?:\.\d+)?$")
-            ||!ValidDate(data["Created"]))return false;
-        var runs=data["Runs"] as IList;
-        if(runs==null||runs.Count==0||!runs.Cast<object>().All(ValidDate))return false;
-        object raw;
-        if(data.TryGetValue("PendingDefExcl",out raw)&&raw!=null&&!Regex.IsMatch(raw as string??"", @"^[A-Za-z]:\\.+"))return false;
-        foreach(var key in new[]{"Tasks","DefExcl","PowerDevs","OwnedSchemes","RemovedPkgs","NvSet"})
-            if(data.TryGetValue(key,out raw)&&raw!=null&&!(raw is IList))return false;
-        return true;
-    }
-    private static bool ValidRegistry(Dictionary<string,object> reg)
-    {
-        var items=reg["Items"] as IList;
-        if(items==null)return false;
-        foreach(var raw in items)
-        {
-            var entry=raw as IDictionary<string,object>;
-            if(entry==null||String.IsNullOrEmpty(entry["Path"] as string)||entry["Name"]==null||
-                entry["Existed"]==null||String.IsNullOrEmpty(Convert.ToString(entry["NewKind"])))return false;
-        }
-        return true;
-    }
     internal static Finding Backup(string root)
     {
-        string state=Path.Combine(root,"state.json"), registry=Path.Combine(root,"registry.json");
-        if(!File.Exists(state)&&!File.Exists(registry)&&!File.Exists(state+".bak")&&!File.Exists(registry+".bak"))
-            return Result("info","Нет установки","Резервная копия появится после установки модуля или настройки Windows.");
         try
         {
-            var json=new JavaScriptSerializer{MaxJsonLength=8388608};
-            if(new FileInfo(state).Length>8388608 || new FileInfo(registry).Length>8388608)throw new InvalidDataException();
-            var data=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(state));
-            var reg=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(registry));
-            if(!ValidState(data)||!ValidRegistry(reg))
-                throw new InvalidDataException();
+            var data=BoostStateValidator.Read(root,true);
+            if(data==null)return Result("info","Нет установки","Резервная копия появится после установки модуля или настройки Windows.");
             if((bool)data["RolledBack"])return Result("info","Откат выполнен","Активных настроек из последнего запуска нет.");
             if(data.ContainsKey("RunStatus")&&new[]{"Applying","Prepared","Failed"}.Contains(Convert.ToString(data["RunStatus"])))
                 return Result("warn","Запуск не завершён","Если настройка уже закрыта, проверь последний блок в журнале и доступность отката.");
-            return Result("ok","Файлы читаются","Проверена базовая структура состояния и копии реестра. Драйверы и сами значения не проверялись.");
+            return Result("ok","Файлы читаются","Проверены состояние и копия реестра. Данные нового формата сверены с общим снимком. Текущие значения Windows не проверялись.");
         }
         catch(UnauthorizedAccessException){throw;}
         catch(Exception){return Result("warn","Проверь копии","Не запускай настройку повторно. Сохрани папку PLAYSIN333 и открой пункт 4 в BAT для проверки восстановления.");}
     }
-    internal static List<Finding> Scan(string[] paths,string systemRoot)
+    internal static Finding Library(string[] paths,string warning)
+    {
+        if(!String.IsNullOrEmpty(warning))return Result("warn","Не удалось прочитать",warning);
+        var missing=paths.Where(p=>!File.Exists(p)).Select(p=>Path.GetFileName(p)).ToArray();
+        if(missing.Length>0)return Result("warn","Не найдено · "+missing.Length,"Проверь путь или подключение диска для "+String.Join(", ",missing.Take(6))+".");
+        return paths.Length==0?Result("info","Пока пусто","Добавь EXE в «Мои игры», чтобы настроить профиль."):
+            Result("ok","Доступно · "+paths.Length,"Все файлы из библиотеки найдены.");
+    }
+    internal static List<Finding> Scan(string[] paths,string systemRoot,string libraryWarning="")
     {
         var results=new List<Finding>();
         Action<string,Func<Finding>> check=(name,read)=>{
@@ -183,12 +150,7 @@ internal static class Diagnostics
         check("Восстановление BOOST",()=>Backup(systemRoot));
         check("RTSS",()=>Running("RTSS")?Result("ok","Процесс запущен","Проверь личный лимит в профиле нужной игры."):
             Result("info","Не запущен","Для лимита через RTSS запусти RivaTuner Statistics Server. Другие ограничители работают отдельно."));
-        check("Библиотека игр",()=>{
-            var missing=paths.Where(p=>!File.Exists(p)).Select(p=>Path.GetFileName(p)).ToArray();
-            if(missing.Length>0)return Result("warn","Не найдено · "+missing.Length,"Проверь путь или подключение диска для "+String.Join(", ",missing.Take(6))+".");
-            return paths.Length==0?Result("info","Пока пусто","Добавь EXE в «Мои игры», чтобы настроить профиль."):
-                Result("ok","Доступно · "+paths.Length,"Все файлы из библиотеки найдены.");
-        });
+        check("Библиотека игр",()=>Library(paths,libraryWarning));
         var duplicates=paths.GroupBy(p=>Path.GetFileName(p),StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()>1).Select(g=>g.Key).ToArray();
         if(duplicates.Length>0)check("Совпадение имён EXE",()=>Result("info",String.Join(", ",duplicates.Take(6)),"Одноимённые файлы используют общий лимит RTSS. Выбор видеокарты индивидуален."));
         return results.OrderBy(f=>Array.IndexOf(new[]{"warn","unknown","info","ok"},f.level)).ToList();

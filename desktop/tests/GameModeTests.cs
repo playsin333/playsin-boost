@@ -30,6 +30,7 @@ internal static class GameModeTests
             var data=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(request));
             Check((int)data["Schema"]==1&&(string)data["Path"]==profile.Path,"auto request identity and encoding");
             Check((bool)data["Power"]&&!(bool)data["Downloads"]&&(bool)data["Close"],"auto request opt-ins");
+            Check((bool)data["Eco"]&&GamePrograms.Validate(data["ClosePrograms"],false)[0]=="Spotify","personal list and background consent in request");
             Check(Directory.GetFiles(root,"*.tmp").Length==0,"request published atomically before task");
             File.Delete(request);
             File.WriteAllText(journal,json.Serialize(new {AutoPath=profile.Path,GamePath=profile.Path,ProcessName="racer",ProcessId=123}));
@@ -37,7 +38,8 @@ internal static class GameModeTests
         },()=>{resets++;File.Delete(journal);});
         Check(mode.Read().phase=="missing","clean system");
         File.WriteAllText(Path.Combine(root,"Игровой режим PLAYSIN.bat"),"fixture");
-        File.WriteAllText(state,"{\"Product\":\"BOOST\",\"Version\":\"3.0.1\",\"GameClose\":[\"Example\"]}");
+        File.WriteAllText(state,json.Serialize(new {Product="BOOST",Version="3.0.1",GameClose=new[]{"Example"},
+            RolledBack=false,Created="2026-01-01",Runs=new[]{"2026-01-01"}}));
         Check(mode.Read().phase=="off"&&mode.Read().options.force&&mode.Read().options.programs.Length==1,"legacy settings");
         bool blocked=false;
         try{await mode.StartAutomaticAsync(profile);}catch(InvalidOperationException){blocked=true;}
@@ -67,6 +69,27 @@ internal static class GameModeTests
         File.WriteAllText(script,"# BOOST_AUTO_V1");
         File.SetLastWriteTimeUtc(script,DateTime.UtcNow.AddSeconds(3));
         Check(mode.Read().supportsAuto,"upgrading just the installed script invalidates cache");
+        profile.ClosePrograms=new[]{"Spotify"};profile.Eco=true;
+        bool needsLists=false;
+        try{await mode.StartAutomaticAsync(profile);}catch(InvalidOperationException){needsLists=true;}
+        Check(needsLists&&!File.Exists(request)&&autos==0,"legacy worker cannot silently inherit the wrong list");
+        File.WriteAllText(script,"# BOOST_AUTO_V1\n# BOOST_GAME_LISTS_V1");
+        File.WriteAllText(state,json.Serialize(new {Product="BOOST",Version="3.3.0",GameClose=new[]{"Telegram"},GameEco=new[]{"chrome"},GamePurge=true,
+            RolledBack=false,Created="2026-01-01",Runs=new[]{"2026-01-01"}}));
+        Check(mode.Read().supportsLists&&mode.Read().options.purge&&mode.Read().options.ecoPrograms[0]=="chrome","desktop settings reloaded");
+        var dual=new InstalledGameMode(root,()=>false,()=>{throw new Exception("unexpected task");}){ProtectX3d=true};
+        File.WriteAllText(state,json.Serialize(new {Product="BOOST",Version="3.3.0",GameScheme="old-high-performance",
+            RolledBack=false,Created="2026-01-01",Runs=new[]{"2026-01-01"}}));
+        Check(!dual.Read().options.power&&mode.Read().options.power,"old power profile not offered on dual-CCD X3D");
+        File.WriteAllText(state,json.Serialize(new {Product="BOOST",Version="3.3.0",GameScheme="balanced",X3dGameScheme="balanced",
+            RolledBack=false,Created="2026-01-01",Runs=new[]{"2026-01-01"}}));
+        Check(dual.Read().options.power,"X3D-safe copy re-enabled");
+        foreach(var invalidList in new[]{new[]{"cmd"},new[]{"chrome","Chrome"},new[]{"cs2"},new[]{"Discord"},new[]{"obs64"}})
+        {
+            bool failedList=false;
+            try{GamePrograms.Validate(invalidList,true);}catch(InvalidDataException){failedList=true;}
+            Check(failedList,"reject dangerous, repeated, gaming, voice and recording names");
+        }
         bool invalid=false;
         try{await mode.StartAutomaticAsync(new AutoGameProfile{Path="racer.exe"});}catch(InvalidDataException){invalid=true;}
         Check(invalid&&autos==0,"relative game path refused");
@@ -88,13 +111,14 @@ internal static class GameModeTests
         File.WriteAllText(journal,json.Serialize(new {AutoPath="bad:\"path"}));
         current=mode.Read();
         new AutomaticMode().Describe(current);
-        Check(current.phase=="on"&&!current.automatic&&current.detail.Length>0,"invalid journal path still leaves manual stop available");
+        Check(current.phase=="error"&&current.canStop&&!current.automatic&&current.detail.Length>0,"invalid journal path still leaves manual stop available");
         File.Delete(journal);running=false;
         var fail=new InstalledGameMode(root,()=>false,()=>{throw new Exception("unexpected manual launch");},()=>{throw new IOException("test scheduler failure");});
         bool failed=false;
         try{await fail.StartAutomaticAsync(profile);}catch(IOException){failed=true;}
         Check(failed&&!File.Exists(request)&&Directory.GetFiles(root,"*.tmp").Length==0,"scheduler failure cleans owned request");
-        File.WriteAllText(state,"{\"Product\":\"BOOST\",\"RolledBack\":true}");
+        File.WriteAllText(state,json.Serialize(new {Product="BOOST",Version="3.1.0",RolledBack=true,
+            Created="2026-01-01",Runs=new[]{"2026-01-01"}}));
         File.SetLastWriteTimeUtc(state,DateTime.UtcNow.AddSeconds(3));
         Check(mode.Read().phase=="missing"&&!mode.Read().supportsAuto,"rolled back installation");
     }

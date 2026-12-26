@@ -175,7 +175,8 @@ try {
     Set-StateProp $reinstalled 'OldScheme' 'oem'
     Save-StateObj $reinstalled
     $registered=@{Items=@(@{Path='HKCU\Test';Name='A';Existed=$true;Kind='DWord';Value=3;NewKind='DWord';NewValue=5})}
-    Write-JsonAtomic $RegFile $registered
+    # Simulate the registry writer through the paired transaction. Out-of-band edits must fail.
+    Write-BoostPair $null $registered
     $before=[IO.File]::ReadAllText($RegFile)
     $script:power=$true
     Install-GameModule

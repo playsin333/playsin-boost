@@ -2,5 +2,6 @@
 *.log
 *лог.txt
 *.zip
+!/releases/v*/PLAYSIN-BOOST-*.zip
 *.bak
 __pycache__/

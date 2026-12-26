@@ -1,5 +1,6 @@
 # Both PowerShell hosts use the same offline .NET Framework compiler as the app.
-# No WebView, privileged task or live diagnostic scan is started by these tests.
+# No WebView, privileged task or full diagnostic scan. Optional Win32 counters are read-only.
+param([switch]$ReadPulse)
 $ErrorActionPreference = 'Stop'
 $desktop = Split-Path -Parent $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -18,20 +19,27 @@ try {
         (Join-Path $desktop 'InstalledGameMode.cs'),
         (Join-Path $desktop 'AutomaticMode.cs')
     )
-    foreach ($suite in @('GameModeTests', 'LibraryTests')) {
+    foreach ($suite in @('GameModeTests', 'LibraryTests','ReliabilityTests')) {
         $binary = Join-Path $work ($suite + '.exe')
         $sources = @(('/out:' + $binary)) + $common + @((Join-Path $PSScriptRoot ($suite + '.cs')))
-        if ($suite -eq 'LibraryTests') {
+        if ($suite -ne 'GameModeTests') {
             $sources += @(
                 '/r:System.Management.dll', '/r:System.Windows.Forms.dll',
                 (Join-Path $desktop 'Library.cs'),
                 (Join-Path $desktop 'Diagnostics.cs')
             )
         }
+        if ($suite -eq 'LibraryTests') {
+            $sources += '/define:WITH_PULSE'
+            $sources += Join-Path $desktop 'Pulse.cs'
+        }
         try {
             & $compiler @sources
             if ($LASTEXITCODE -ne 0) { throw "$suite compilation failed with exit code $LASTEXITCODE" }
-            & $binary
+            if ($suite -eq 'ReliabilityTests') {
+                & (Join-Path $PSScriptRoot 'StateFixtures.ps1') -Runner $binary
+            } elseif ($suite -eq 'LibraryTests' -and $ReadPulse) { & $binary --read-pulse }
+            else { & $binary }
             if ($LASTEXITCODE -ne 0) { throw "$suite failed with exit code $LASTEXITCODE" }
         } finally {
             if (Test-Path -LiteralPath $binary) { Remove-Item -LiteralPath $binary -Force }

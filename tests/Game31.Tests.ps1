@@ -99,7 +99,7 @@ try {
     Check ($paths.Count -eq 2 -and $paths -contains 'C:\Games\extra.exe' -and $paths -contains 'D:\Custom\game.exe') 'desktop and manual profile paths are both recognized'
     $extra=[pscustomobject]@{Id=77;ProcessName='extra';Path='C:\Games\extra.exe'}
     $other=[pscustomobject]@{Id=78;ProcessName='extra';Path='D:\Apps\extra.exe'}
-    $cs2=[pscustomobject]@{Id=79;ProcessName='cs2';Path='C:\Games\cs2.exe'}
+    $cs2=[pscustomobject]@{Id=79;ProcessName='cs2';Path='C:\Games\cs2.exe';MainWindowHandle=1}
     $java=[pscustomobject]@{Id=80;ProcessName='javaw';Path='C:\Tools\javaw.exe';MainWindowHandle=1}
     $wall=[pscustomobject]@{Id=81;ProcessName='wallpaper64';Path='C:\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe';MainWindowHandle=1}
     $helper=[pscustomobject]@{Id=83;ProcessName='unrelated_service';Path='C:\Steam\steamapps\common\tools\unrelated_service.exe';MainWindowHandle=[IntPtr]::Zero}

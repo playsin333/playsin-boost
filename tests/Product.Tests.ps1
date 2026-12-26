@@ -18,7 +18,7 @@ Check ((Get-GpuPreference 'Other=abc;GpuPreference=1;More=xyz;' 2) -eq 'Other=ab
 $script:Specs=@();$script:RegWrites=@()
 function Apply-Reg($Title,$Values) {$script:Specs+=$Values}
 $script:GpuValue='Other=abc;GpuPreference=1;'
-function Get-RegValue {return @{Value=$script:GpuValue}}
+function Get-RegValue {return @{Kind='String';Value=$script:GpuValue}}
 function Set-Reg($Path,$Name,$Kind,$Value) {$script:RegWrites+=@{Path=$Path;Name=$Name;Value=$Value};$script:GpuValue=$Value}
 Invoke-GameProfiles @(@{Path='C:\Games\game.exe';HighPriority=$false;PreferGpu=$true})
 Check ($script:Specs.Count -eq 0 -and $script:RegWrites.Count -eq 1 -and $script:RegWrites[0].Value -eq 'Other=abc;GpuPreference=2;') 'per-game GPU selection does not set unwanted priority'

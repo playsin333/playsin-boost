@@ -1,0 +1,53 @@
+.tabs.tunes {margin:0 0 18px;gap:8px}
+.tunes button {min-height:38px;padding-inline:16px}
+.tune-panel {padding-block:6px}
+.tune-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(105px,auto);gap:16px 32px;align-items:center;padding:19px 0}
+.tune-row+.tune-row {border-top:1px solid var(--edge)}
+.tune-row .sub,.options-grid .sub {font-size:13px;line-height:1.5;max-width:680px}
+.tune-title,.cpu-advice,.app-choice,.compact-number,.program-picks,.tune-actions {display:flex;align-items:center}
+.tune-title {gap:6px 12px;flex-wrap:wrap}
+.tune-title .badge {font-size:11px;padding:3px 8px}
+.tune-actions {flex-direction:column;gap:9px;align-items:flex-end;justify-content:center;max-width:240px}
+.tune-actions .mini {padding:0;background:transparent;font-size:13px;min-height:26px}
+.tune-actions select,.app-choice select {font-size:14px;max-width:100%;width:min(176px,100%)}
+.tune-actions select {text-overflow:ellipsis}
+.compact-number {gap:8px;color:#bdbdbd;font-size:13px}
+.compact-number input {width:89px;text-align:right;font:15px var(--mono);color:white}
+.compact-number input[aria-invalid=true] {border-color:#d6ad71}
+.tune-summary {display:contents}
+.tune-actions .number-error {text-align:right;color:#e6c28e;max-width:210px;font-size:12px}
+.baseline,.proposal {font:12px/1.6 var(--mono);color:#cacaca;margin-top:7px}
+.proposal {color:#fff}
+.cpu-advice {gap:15px;margin-bottom:16px;background:linear-gradient(105deg,#212121,#121212);border:1px solid var(--edge);border-radius:14px;padding:16px 19px}
+.cpu-advice>.icon {height:26px;width:26px}
+.cpu-advice .sub {font-size:13px}
+.tune-plan {margin:0 0 0 auto;padding:0;border:0}
+.tune-plan[open] {flex-basis:100%;max-height:23vh;overflow:auto}
+.tune-plan summary,.legacy summary {color:#d3d3d3;font-size:14px}
+.legacy {margin:20px 0}
+.legacy .row {flex-wrap:wrap}
+.legacy .actions {margin:0}
+.options-grid {align-items:start}
+.options-grid .section {min-width:0}
+.programs {max-height:clamp(220px,48vh,550px);overflow:auto;margin-top:15px;padding-right:8px;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:#555 #242424}
+.app-choice {gap:8px;justify-content:space-between;border-top:1px solid var(--edge);padding:8px 0;font-size:14px}
+.app-choice select {width:125px;min-height:36px;padding:7px 8px}
+.running-dot {display:inline-block;width:6px;height:6px;border-radius:50%;background:#eee;margin:0 0 2px 8px;box-shadow:0 0 6px #eee5}
+.profile-programs .tabs {margin:10px 0 8px}
+.profile-programs .tabs button {font-size:12px;padding:5px 10px}
+.program-picks {flex-wrap:wrap;gap:6px;max-height:190px;overflow-y:auto;margin:7px 0 14px;padding:3px}
+.program-picks button {font-size:13px;border-radius:8px;color:#ccc;background:#202020;border:1px solid #3b3b3b;padding:7px 10px;overflow-wrap:anywhere}
+.program-picks button[aria-pressed=true] {background:#f3f3f3;color:#101010}
+.program-picks button[aria-pressed=true]::before {content:'✓ ';font-weight:650}
+@media(max-width:780px){
+ .tune-row {gap:12px}
+ .tunes button {padding-inline:11px;font-size:13px}
+ .tune-actions {max-width:185px}
+}
+@media(max-width:600px){
+ .tune-row {grid-template-columns:minmax(0,1fr)}
+ .tune-actions {max-width:none;flex-direction:row;justify-content:space-between;align-items:center;flex-wrap:wrap}
+ .tune-plan {margin:0}
+ .tune-actions select {width:auto;max-width:100%}
+ .tune-plan[open] {max-height:none}
+}

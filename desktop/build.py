@@ -1,6 +1,7 @@
 """Build the standalone x64 Windows application with the pinned Microsoft WebView2 SDK."""
 import argparse
-import base64
+import json
+import re
 import hashlib
 import os
 from pathlib import Path
@@ -9,49 +10,82 @@ import tempfile
 import urllib.request
 import zipfile
 
-from PIL import Image, ImageOps
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 VERSION = "1.0.2903.40"
 DIGEST = "ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74"
 DLLS = ["Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll"]
+SOURCES = ("App.cs", "Tray.cs", "InstalledGameMode.cs", "AutomaticMode.cs", "Library.cs", "Diagnostics.cs", "Pulse.cs",
+           "TuneItem.cs", "TuneJournal.cs", "UserSettings.cs", "Tuning33.cs", "Graphics33.cs", "Power33.cs", "GameSettings.cs")
 MANIFEST = """<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-<assemblyIdentity name="PlaysinBoost" version="3.1.0.0" processorArchitecture="amd64" type="win32"/>
+<assemblyIdentity name="PlaysinBoost" version="3.3.0.0" processorArchitecture="amd64" type="win32"/>
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
 <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application></compatibility>
 <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application>
 </assembly>"""
 
+def source_stamp():
+    """Include the native sources and icon, which are not covered by the HTML or worker."""
+    digest = hashlib.sha256()
+    for name in (*SOURCES, "build.py", "playsin-boost.png"):
+        data = (HERE / name).read_bytes()
+        if not name.endswith(".png"):
+            data = data.replace(b"\r\n", b"\n")
+        digest.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+    return digest.digest()
+
+
 def make_icon(folder):
+    from PIL import Image, ImageOps
     sizes = [(n,n) for n in (16,20,24,32,40,48,64,128,256)]
     with Image.open(HERE/"playsin-boost.png") as image:
-        for filename, artwork in [("logo.ico", image), ("tray-on.ico", ImageOps.invert(image.convert("RGB")))]:
+        inverse = ImageOps.invert(image.convert("RGB"))
+        inverse.putalpha(image.getchannel("A"))
+        for filename, artwork in [("logo.ico", image), ("tray-on.ico", inverse)]:
             tile = artwork.convert("RGBA")
-            frames = [tile.resize(size,Image.Resampling.BOX) for size in sizes]
+            frames = [tile.resize(size,Image.Resampling.LANCZOS) for size in sizes]
             tile.save(folder/filename,sizes=sizes,append_images=frames)
 
 
+def app_version():
+    bat = (ROOT / "PLAYSIN BOOST 3.0.bat").read_text("utf-8")
+    return re.search(r"(?m)^\$P3Version\s*=\s*'(\d+\.\d+\.\d+)'", bat).group(1)
+
+
 def interface():
-    html = (ROOT/"assets/interface/mono-full.html").read_text("utf-8")
-    desktop = (HERE/"desktop.js").read_text("utf-8")
-    icon = base64.b64encode((HERE/"playsin-boost.png").read_bytes()).decode("ascii")
-    html = html.replace('<i class="mark"></i>', f'<img class="brand-icon" alt="" src="data:image/png;base64,{icon}">')
-    html = html.replace('class="wordmark" href="#home"', 'class="wordmark" href="#home" aria-label="playsin boost — Главная"')
-    html = html.replace("Деморежим · 3.0.18","Версия 3.1.0")
-    html = html.replace("Завершить просмотр","Выход")
-    html = html.replace("PLAYSIN BOOST — Моно","playsin boost").replace(" — PLAYSIN BOOST"," — playsin boost")
-    html = html.replace("</style>", (HERE/"desktop.css").read_text("utf-8")+"</style>")
-    html = html.replace("<script>\n'use strict';", "<script>\n"+desktop+"\n</script>\n<script>\n'use strict';")
-    policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
-    return html.replace('<meta charset="utf-8">','<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'">')
+    """The executable has its own entry point. Never bundle demo handlers or fixtures."""
+    guides_dir = ROOT / "Программы"
+    guides = json.loads((guides_dir / "catalog.json").read_text("utf-8-sig"))
+    for guide in guides:
+        if not guide["url"].startswith("https://"):
+            raise ValueError("Invalid guide URL")
+        guide["text"] = (guides_dir / guide["guide"]).read_text("utf-8-sig")
+    parts = {
+        "/* STYLE */": "\n".join((HERE / name).read_text("utf-8") for name in ("desktop.css", "settings.css")),
+        "<!-- MARK -->": (HERE / "brand.svg").read_text("utf-8").replace("<svg ", '<svg aria-hidden="true" '),
+        "/* GUIDES */": json.dumps(guides, ensure_ascii=False).replace("<", "\\u003c"),
+        "@@VERSION@@": app_version(),
+        "/* SHELL */": (HERE / "shell.js").read_text("utf-8"),
+        "/* ART */": (HERE / "landscape.js").read_text("utf-8"),
+        "/* DESKTOP */": (HERE / "desktop.js").read_text("utf-8").replace(
+            "/* SETTINGS */", "\n".join((HERE / name).read_text("utf-8") for name in ("settings.js", "mode-options.js"))),
+    }
+    template = (HERE / "index.html").read_text("utf-8")
+    if (HERE / "desktop.js").read_text("utf-8").count("/* SETTINGS */") != 1:
+        raise ValueError("Expected a single settings marker")
+    for marker in parts:
+        if template.count(marker) != 1:
+            raise ValueError(f"Expected a single {marker} in index.html")
+    return re.sub("|".join(map(re.escape, parts)), lambda m: parts[m.group()], template)
+
 
 def make_worker(folder):
     script = r"""
 $ErrorActionPreference='Stop'
 $source=[IO.File]::ReadAllText($env:PLAYSIN_INPUT)
 $common=[regex]::Match($source,"(?ms)^\x24CommonCode = @'\r?\n(.*?)^'@").Groups[1].Value
-$names=@('Initialize-BoostGraphicsNative','Split-RegPath','Open-RegBase','Get-RegValue','Convert-RegData','Set-RawReg','Remove-RawReg','Write-JsonAtomic','Write-BoostTextAtomic','Read-Json','Get-RtssDirectory','Get-GpuPreference','Get-SingleGameGpu','Set-SingleGameGpu','Get-SingleGameBackup','Get-SingleGameValue','Save-SingleGameValue')
+$names=@('Initialize-BoostGraphicsNative','Split-RegPath','Open-RegBase','Get-RegValue','Convert-RegData','Set-RawReg','Remove-RawReg','Write-JsonAtomic','Write-BoostTextAtomic','Read-Json','Get-RtssDirectory','Get-GpuPreference','Get-SingleGameGpu','Set-SingleGameGpu','Get-SingleGameBackup','Get-SingleGameRestoreInfo','Get-SingleGameValue','Save-SingleGameValue')
 $definitions=@{}
 foreach($unit in @($common,$source)){
     $tokens=$null;$errors=$null
@@ -71,6 +105,9 @@ $template=[IO.File]::ReadAllText($env:PLAYSIN_TEMPLATE)
     subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],check=True,env=env)
 
 def build(out,sdk):
+    version = app_version() + ".0"
+    if version not in MANIFEST or f'AssemblyFileVersion("{version}")' not in (HERE/"App.cs").read_text("utf-8"):
+        raise ValueError("Update the desktop version to match the launcher")
     windir = Path(os.environ["WINDIR"])
     csc = windir/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     powershell = next((windir/"Microsoft.NET/assembly/GAC_MSIL/System.Management.Automation").glob("*/System.Management.Automation.dll"))
@@ -92,12 +129,13 @@ def build(out,sdk):
         (folder/"interface.html").write_text(interface(),encoding="utf-8")
         (folder/"app.manifest").write_text(MANIFEST,encoding="utf-8")
         (folder/"launcher.sha256").write_bytes(hashlib.sha256((ROOT/"PLAYSIN BOOST 3.0.bat").read_bytes()).digest())
-        resources = DLLS+["launcher.sha256","WebView2Loader.dll","notices.txt","interface.html","profile.ps1","tray-on.ico"]
+        (folder/"sources.sha256").write_bytes(source_stamp())
+        resources = DLLS+["launcher.sha256","sources.sha256","WebView2Loader.dll","notices.txt","interface.html","profile.ps1","tray-on.ico"]
         binary=folder/"playsin boost.exe"
         subprocess.run([str(csc),"/nologo","/optimize+","/target:winexe","/platform:x64","/codepage:65001",
                         "/win32icon:logo.ico","/win32manifest:app.manifest","/out:"+str(binary),
                         "/r:System.Windows.Forms.dll","/r:System.Drawing.dll","/r:System.Web.Extensions.dll","/r:System.Management.dll","/r:"+str(powershell)]
-                       +["/r:"+dll for dll in DLLS]+["/resource:"+n+","+n for n in resources]+[str(HERE/n) for n in ("App.cs","Tray.cs","InstalledGameMode.cs","AutomaticMode.cs","Library.cs","Diagnostics.cs")],cwd=folder,check=True)
+                       +["/r:"+dll for dll in DLLS]+["/resource:"+n+","+n for n in resources]+[str(HERE/n) for n in SOURCES],cwd=folder,check=True)
         os.replace(binary,out)
     print(out)
 

@@ -3,6 +3,11 @@ using System.IO;
 using System.Linq;
 using System.Web.Script.Serialization;
 
+#if WITH_PULSE
+// Supply the partial type for Pulse.cs without constructing a window.
+internal sealed partial class BoostWindow : System.Windows.Forms.Form {}
+#endif
+
 // Use a disposable library and fictitious backup files only. In particular,
 // Diagnostics.Scan, real process discovery and scheduled tasks are never called.
 internal static class LibraryTests
@@ -44,7 +49,7 @@ internal static class LibraryTests
         return json.Deserialize<HistoryView>(json.Serialize(library.History()));
     }
 
-    public static int Main()
+    public static int Main(string[] args)
     {
         string root=Path.Combine(Path.GetTempPath(),"playsin-library-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -54,12 +59,43 @@ internal static class LibraryTests
             TestProfiles(root,data,system);
             TestHistory(data,system);
             TestDiagnostics(system);
+#if WITH_PULSE
+            TestPulse(args.Contains("--read-pulse"));
+#endif
             Check(Directory.GetFiles(root,"*.tmp",SearchOption.AllDirectories).Length==0,"no temporary writes left behind");
-            Console.WriteLine("PASS: "+checks+" library, history and offline diagnostics checks.");
+            Console.WriteLine("PASS: "+checks+" library, history and diagnostics checks.");
             return 0;
         }
         finally {Directory.Delete(root,true);}
     }
+#if WITH_PULSE
+    private static void TestPulse(bool readCounters)
+    {
+        var pulse=new Diagnostics.PulseSampler();
+        long t=System.Diagnostics.Stopwatch.Frequency;
+        Check(pulse.Sample(t,100,150,50)==null,"no result at startup");
+        Check(pulse.Sample(2*t,150,200,100)==50,"kernel includes idle");
+        Check(pulse.Sample(10*t,160,210,100)==0,"eight-second upper boundary");
+        Check(pulse.Sample(18*t+1,160,250,150)==null,"discard long gap");
+        Check(pulse.Sample(19*t,160,275,175)==100,"resume using fresh sample");
+        Check(pulse.Sample(19*t,170,290,180)==null,"equal timestamp");
+        Check(pulse.Sample(18*t,180,310,190)==null,"nonmonotonic time");
+        Check(pulse.Sample(20*t,1,1,1)==null,"counter reset");
+        Check(pulse.Sample(21*t,500,2,2)==null,"impossible idle delta");
+        Check(pulse.Sample(22*t,500,2,2)==null,"no elapsed counter time");
+        Check(pulse.Sample(23*t,500,UInt64.MaxValue,UInt64.MaxValue)==null,"overflowing counter sum");
+        if(!readCounters)return;
+        var live=new Diagnostics.PulseSampler();
+        var initial=json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(json.Serialize(live.Read()));
+        Check(initial["cpu"]==null,"first real reading has no fabricated CPU load");
+        System.Threading.Thread.Sleep(300);
+        var sample=json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(json.Serialize(live.Read()));
+        Check(sample["cpu"]!=null&&Convert.ToInt32(sample["cpu"])>=0&&Convert.ToInt32(sample["cpu"])<=100,"live CPU counter range");
+        Check(sample["ram"]!=null&&Convert.ToInt32(sample["ram"])>=0&&Convert.ToInt32(sample["ram"])<=100,"live memory counter range");
+        Check(sample["free"]!=null&&Convert.ToDouble(sample["free"])>=0,"live available memory range");
+        Console.WriteLine("PASS: Read-only GetSystemTimes and GlobalMemoryStatusEx counters returned valid data.");
+    }
+#endif
     private static void TestProfiles(string root,string data,string system)
     {
         var library=new GameLibrary(data,system);
@@ -87,6 +123,11 @@ internal static class LibraryTests
         library=new GameLibrary(data,system);
         var active=library.AutoProfiles().Single();
         Check(active.Path==a&&active.Power&&!active.Downloads&&active.Close,"only opted-in settings persisted");
+        Check(active.ClosePrograms==null&&!active.Eco,"existing profile inherits the module list without EcoQoS");
+        library.Set(a,new GamePreferences{enabled=true,power=true,close=true,closePrograms=new[]{"Spotify"},eco=true});
+        active=library.AutoProfiles().Single();
+        Check(active.ClosePrograms.SequenceEqual(new[]{"Spotify"})&&active.Eco,"per-game list and EcoQoS persisted");
+        Check(library.Get(b).closePrograms==null&&!library.Get(b).eco,"no leakage to a different profile");
         Check(library.Get(a.ToUpperInvariant()).close&&library.AutomaticPaths().SequenceEqual(new[]{a}),"case-insensitive lookup");
         Check(!library.Get(b).enabled&&library.Get(b).downloads,"disabled profile keeps preferences");
         File.Delete(a);
@@ -176,8 +217,10 @@ internal static class LibraryTests
         }
         Save(state,new {Product="BOOST",Version="3.1",RolledBack=true,Created="2026-01-01",Runs=new[]{"2026-01-01"}});
         Check(Diagnostics.Backup(system).level=="info","rolled back installation");
-        Save(registry,new {Items=new[]{new {Path=@"HKCU\Test",Name="",Existed=false,NewKind="DWord"}}});
+        Save(registry,new {Items=new[]{new {Path=@"HKCU\Test",Name="",Existed=false,NewKind="DWord",NewValue=0}}});
         Check(Diagnostics.Backup(system).level=="info","valid registry entry");
+        Save(registry,new {Items=new[]{new {Path=@"HKCU\Test",Name="",Existed=false,NewKind="DWord"}}});
+        Check(Diagnostics.Backup(system).level=="warn","registry entry requires new value");
         Save(registry,new {Items=new[]{new {Path=@"HKCU\Test"}}});
         Check(Diagnostics.Backup(system).level=="warn","incomplete registry entry");
         Save(registry,new {Items="unexpected"});

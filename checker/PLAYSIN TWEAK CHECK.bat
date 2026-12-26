@@ -36,7 +36,7 @@ $BR = @{
 }
 # @brand-end
 
-$TcVersion  = '2.0+boost.1'
+$TcVersion  = '2.0+boost.3'
 $Desktop    = [Environment]::GetFolderPath('Desktop')
 if (-not $Desktop) { $Desktop = $env:USERPROFILE }
 $ReportPath = Join-Path $Desktop ('Твик-чекер ' + (Get-Date -Format 'dd.MM.yyyy HH-mm') + '.txt')
@@ -119,9 +119,13 @@ function Format-RegData([string]$Kind, $Value) {
     }
 }
 
-function Get-RegText([string]$Path, [string]$Name) {
+function Get-RegText([string]$Path, [string]$Name, [switch]$StopOnError) {
     $v = $null
-    try { $v = Get-RegValue $Path $Name } catch {}
+    try { $v = Get-RegValue $Path $Name }
+    catch {
+        if ($StopOnError) { throw }
+        if ($script:Cat) { Add-Check Error Error ('Не удалось прочитать ' + $Name) $true $_.Exception.Message }
+    }
     if ($null -eq $v) { return $null }
     return (Format-RegData $v.Kind $v.Value)
 }
@@ -315,9 +319,11 @@ function Add-Trace([string]$Text) {
 # Значения нет = сток: так Windows ведёт себя по умолчанию
 function Test-RegGroup([string]$Kind, [string]$Verdict, [string]$Title, [string[]]$Specs, [string]$Why) {
     $diff = @()
+    $unread = @()
     foreach ($s in $Specs) {
         $p = $s.Split('|')
-        $now = Get-RegText $p[0] $p[1]
+        try { $now = Get-RegText $p[0] $p[1] -StopOnError }
+        catch { $unread += $p[1]; continue }
         if ($null -eq $now) { continue }
         $stock = @($p[2].Split('/') | Where-Object { $_ -ne '' })
         if ($stock -contains $now) { continue }
@@ -327,6 +333,10 @@ function Test-RegGroup([string]$Kind, [string]$Verdict, [string]$Title, [string[
             if ($stock.Count -gt 0) { $was = Format-Shown $stock[0] }
             $diff += ($shown + ' (сток: ' + $was + ')')
         } else { $diff += ($p[1] + ' = ' + $shown) }
+    }
+    if ($unread.Count) {
+        Add-Check Error Error $Title $true ('Не прочитаны значения ' + ($unread -join ', '))
+        if (-not $diff.Count) { return }
     }
     $detail = ''
     if ($diff.Count -gt 0) {
@@ -606,7 +616,7 @@ function Test-Power($Sys, [bool]$Admin) {
 
     if (-not $Admin) { Add-Info 'Загрузчик (bcdedit)' 'нужны права администратора'; return }
     $b = Invoke-Native 'bcdedit.exe' @('/enum', '{current}')
-    if ($b.Code -ne 0) { Add-Info 'Загрузчик (bcdedit)' 'не прочитался'; return }
+    if ($b.Code -ne 0) { Add-Check Error Error 'Загрузчик (bcdedit)' $true 'Не удалось прочитать параметры'; return }
     $bcd = @{}
     foreach ($l in ($b.Out -split "`n")) { if ($l -match '^(\w+)\s+(\S.*)$') { $bcd[$Matches[1].ToLower()] = $Matches[2].Trim() } }
     $boot = @(
@@ -858,7 +868,7 @@ function Test-Security($Sys, [bool]$Admin) {
                 Add-Check Setting Mixed 'Исключения Defender' ($ex.Count -gt 0) $d 'Исключение папок с играми ускоряет загрузки, но всё, что лежит в этих папках, Defender не проверяет.'
             }
         }
-    } catch { Add-Info 'Defender' 'не активен (стоит другой антивирус или Defender вырезан)' }
+    } catch { Add-Check Error Error 'Defender' $true 'Не удалось прочитать параметры. Состояние неизвестно.' }
     $vbs = $null
     try { $vbs = [int](Get-CimInstance -Namespace 'root/Microsoft/Windows/DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop).VirtualizationBasedSecurityStatus } catch {}
     if ($null -ne $vbs) { Add-Info 'VBS (изоляция ядра) сейчас' @{ $true = 'работает'; $false = 'не работает' }[$vbs -eq 2] }
@@ -900,7 +910,7 @@ function Test-Apps($Sys) {
     if ($Sys.EditionId -match 'EnterpriseS|IoT|Server') { Add-Info 'Встроенные приложения' ('редакция ' + $Sys.EditionId + ', магазина и приложений в ней нет и так'); return }
     $std = @('Microsoft.WindowsStore', 'Microsoft.WindowsCalculator', 'Microsoft.Windows.Photos', 'Microsoft.XboxGamingOverlay', 'Microsoft.GetHelp', 'Microsoft.BingWeather', 'Microsoft.WindowsAlarms', 'Microsoft.WindowsCamera', 'Microsoft.WindowsFeedbackHub', 'Microsoft.MicrosoftSolitaireCollection', 'Microsoft.ScreenSketch', 'Microsoft.MicrosoftStickyNotes', 'Microsoft.WindowsSoundRecorder', 'Microsoft.ZuneMusic', 'Microsoft.DesktopAppInstaller')
     $have = @()
-    try { $have = @(Get-AppxPackage -ErrorAction Stop | ForEach-Object { [string]$_.Name }) } catch { Add-Info 'Встроенные приложения' 'список не прочитался'; return }
+    try { $have = @(Get-AppxPackage -ErrorAction Stop | ForEach-Object { [string]$_.Name }) } catch { Add-Check Error Error 'Встроенные приложения' $true 'Список не прочитался'; return }
     $gone = @($std | Where-Object { $have -notcontains $_ } | ForEach-Object { $_ -replace '^Microsoft\.', '' })
     # Пару приложений люди удаляют сами, массовое удаление делают скрипты
     $kind = @{ $true = 'Tweak'; $false = 'Setting' }[$gone.Count -ge 5]
@@ -999,7 +1009,7 @@ function Find-Traces($Sys, [bool]$Admin) {
                 }
             }
             if ($rps.Count -eq 0) { Add-Info 'Точки восстановления' 'нет ни одной' }
-        } catch { Add-Info 'Точки восстановления' 'не прочитались (восстановление системы выключено?)' }
+        } catch { Add-Check Error Error 'Точки восстановления' $true 'Не удалось получить список' }
     }
 
     # Сборки Windows: подписывают себя в сведениях о производителе и владельце
@@ -1029,6 +1039,7 @@ function Get-Rank($Item) {
 function Write-Summary {
     $hit = @($Items | Where-Object { $_.Changed -and $VerdictOrder -contains $_.Verdict })
     $traces = @($Items | Where-Object { $_.Verdict -eq 'Trace' })
+    $failed = @($Items | Where-Object { $_.Verdict -eq 'Error' })
     $n = @{}
     foreach ($v in $VerdictOrder) { $n[$v] = @($hit | Where-Object { $_.Verdict -eq $v }).Count }
 
@@ -1036,9 +1047,10 @@ function Write-Summary {
     Out-Rep '===================================================================='
     Out-Rep '  ИТОГ'
     Out-Rep ('  Опасно: ' + $n.Danger + ' · Вред: ' + $n.Bad + ' · Спорно: ' + $n.Mixed + ' · Плацебо: ' + $n.Placebo + ' · Польза: ' + $n.Good + ' · Следов оптимизаторов: ' + $traces.Count)
+    if ($failed.Count) { Out-Rep ('  Проверка неполная. Ошибок чтения или проверки ' + $failed.Count + '. Подробности ниже.') }
     if ($hit.Count -eq 0) {
         Out-Rep ''
-        Out-Rep '  Изменённых настроек нет: всё как в чистой Windows.'
+        Out-Rep '  Среди проверенных настроек изменений не найдено.'
     }
     $heads = @{
         Danger  = 'ОПАСНО. Это дыра в защите: через эти настройки вирусам проще попасть в систему. Их стоит закрыть.'
@@ -1058,24 +1070,19 @@ function Write-Summary {
     # Оптимизировали ли систему: считаем только то, что руками в Параметрах не сделать
     $tw = @($hit | Where-Object { $_.Kind -eq 'Tweak' })
     Out-Rep ''
-    if ($tw.Count -eq 0 -and $traces.Count -eq 0) {
-        Out-Rep '  Вывод: систему не оптимизировали, твиков и следов оптимизаторов нет.'
-    } elseif ($tw.Count -le 3 -and $traces.Count -eq 0) {
-        Out-Rep '  Вывод: почти чистая система, пара точечных правок. На оптимизацию не похоже.'
-    } elseif ($tw.Count -le 3) {
-        Out-Rep '  Вывод: твиков почти нет, но оптимизаторы на этом ПК были.'
-        Out-Rep '  Скорее всего, их откатили, не доделали или настройки вернуло обновление Windows.'
-    } else {
+    if ($tw.Count) {
         $byCat = @($tw | Group-Object -Property Cat | Sort-Object -Property Count -Descending | ForEach-Object { $_.Name + ' ' + $_.Count })
-        Out-Rep ('  Вывод: систему уже оптимизировали, твиков через реестр и скрипты: ' + $tw.Count + '.')
-        Out-Rep ('  Где: ' + ($byCat -join ' · '))
+        Out-Rep ('  Обнаруженные твики по разделам. ' + ($byCat -join ' · '))
+    } else {
+        Out-Rep '  В доступных данных твики не обнаружены.'
     }
+    if ($traces.Count) { Out-Rep '  Совпадения по названиям файлов и программ сами по себе не подтверждают применение твиков.' }
     if ($hit.Count -gt 0) {
         Out-Rep ''
         Out-Rep '  Что с этим делать, решай сам. Почему у каждого пункта такая оценка, написано ниже по разделам.'
     }
     Out-Rep '===================================================================='
-    return @{ N = $n; Traces = $traces.Count }
+    return @{ N = $n; Traces = $traces.Count; Errors = $failed.Count }
 }
 
 function Write-Sections {
@@ -1087,7 +1094,7 @@ function Write-Sections {
         $rest = @($mine | Where-Object { -not $_.Changed } | Sort-Object -Property @{ Expression = { $_.Verdict -ne 'Info' } }, Idx)
         if (@($hit | Where-Object { $_.Verdict -ne 'Info' }).Count -eq 0) {
             if ($sec -eq $TraceSection) { Out-Rep '   Следов оптимизаторов не нашёл.' }
-            else { Out-Rep '   Изменений нет, всё как в чистой Windows.' }
+            elseif (@($rest | Where-Object { $_.Verdict -ne 'Info' }).Count) { Out-Rep '   Среди проверенных настроек изменений не найдено.' }
         }
         foreach ($i in @($hit + $rest)) {
             if ($i.Changed) { $tag = $VD[$i.Verdict].Tag }
@@ -1152,6 +1159,7 @@ function Main {
     $parts = @()
     foreach ($v in $VerdictOrder) { $parts += , @(($VD[$v].Name + ' ' + $sum.N[$v]), @{ $true = $VD[$v].Color; $false = 'DarkGray' }[$sum.N[$v] -gt 0]) }
     $parts += , @(('следов ' + $sum.Traces), @{ $true = $VD.Trace.Color; $false = 'DarkGray' }[$sum.Traces -gt 0])
+    if ($sum.Errors) { $parts += , @(('проверка неполная, ошибок ' + $sum.Errors), $VD.Error.Color) }
     Write-Host '  Итог: ' -NoNewline -ForegroundColor White
     Write-Parts $parts
     if ($sum.N.Danger -gt 0) {

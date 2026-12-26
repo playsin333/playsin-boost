@@ -112,9 +112,10 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
   await local('recover');
   await page.waitForSelector('[data-local="modeOn"]');
   await page.evaluate(()=>testMode('missing'));
-  await local('menu-16');
-  await has('консольное меню');
-  assert.equal(await page.evaluate(()=>steps.find(m=>m.action==='menu').item),16);
+  await click('main a[href="#mode-options"]');
+  await has('Параметры режима');
+  assert.equal(await page.evaluate(()=>steps.some(m=>m.action==='menu'&&m.item===16)),false);
+  await page.waitForFunction(()=>steps.some(m=>m.action==='modeSettings'));
   await nav('pc');
   await page.evaluate(()=>window.failReload=true);
   await local('reload');

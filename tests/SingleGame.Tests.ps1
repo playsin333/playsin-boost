@@ -9,7 +9,7 @@ function Import-TestFunctions($Tree,$Names) {
         if ($fn.Name -in $Names) { . ([scriptblock]::Create(($fn.Extent.Text -replace '^function ', 'function script:'))) }
     }
 }
-Import-TestFunctions $ast @('Get-GpuPreference','Get-SingleGameGpu','Set-SingleGameGpu','Get-SingleGameBackup','Get-SingleGameValue','Save-SingleGameValue','Show-SingleGame')
+Import-TestFunctions $ast @('Get-GpuPreference','Get-SingleGameGpu','Set-SingleGameGpu','Get-SingleGameBackup','Get-SingleGameRestoreInfo','Get-SingleGameValue','Save-SingleGameValue','Show-SingleGame')
 $common = [regex]::Match($source,"(?ms)^\x24CommonCode = @'\r?\n(.*?)^'@").Groups[1].Value
 $shared = [Management.Automation.Language.Parser]::ParseInput($common,[ref]$tokens,[ref]$errors)
 Import-TestFunctions $shared @('Read-Json','Write-JsonAtomic','Write-BoostTextAtomic','Add-BoostHistory')

@@ -169,6 +169,11 @@ try {
     Remove-Item -LiteralPath (Join-Path $PackDir 'PLAYSIN-BOOST-update-source.json')
     function Select-BoostUpdateArchive { return $valid }
     Check ((Show-PackUpdater) -and $script:Downloads -eq 0 -and $script:Launches -eq 1) 'local ZIP installation remains available without an online source'
+    New-UpdateFlow 'intentional-local'
+    Write-JsonAtomic (Join-Path $PackDir 'PLAYSIN-BOOST-update-source.json') @{ManifestUrl='invalid'}
+    Check ((Show-PackUpdater -LocalOnly) -and $script:Downloads -eq 0 -and $script:Asks -eq 1 -and $script:Launches -eq 1) 'explicit local update ignores even unreadable channel metadata and asks before installing'
+    New-UpdateFlow 'intentional-cancel';$script:Confirm=$false
+    Check (-not (Show-PackUpdater -LocalOnly) -and $script:Downloads -eq 0 -and $script:Launches -eq 0) 'declining local archive never starts a new version'
     New-UpdateFlow 'local-offline-fallback';$script:NetworkFails=$true
     Check ((Show-PackUpdater) -and $script:Asks -eq 2 -and $script:Launches -eq 1) 'offline source still allows explicit local ZIP installation'
     $script:NetworkFails=$false

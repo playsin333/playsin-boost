@@ -21,11 +21,12 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("playsin boost")]
 [assembly: AssemblyProduct("playsin boost")]
 [assembly: AssemblyDescription("Настройка профилей игр и управление игровым режимом BOOST")]
-[assembly: AssemblyVersion("3.1.0.0")]
-[assembly: AssemblyFileVersion("3.1.0.0")]
+[assembly: AssemblyVersion("3.3.0.0")]
+[assembly: AssemblyFileVersion("3.3.0.0")]
 
 internal static class Program
 {
+    internal static readonly string Version=Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
     internal static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "playsin boost");
     internal static byte[] Resource(string name)
     {
@@ -47,6 +48,8 @@ internal static class Program
             if (name != "Microsoft.Web.WebView2.Core" && name != "Microsoft.Web.WebView2.WinForms") return null;
             return Assembly.Load(Resource(name + ".dll"));
         };
+        if(Tuning33.RunHelper())return;
+        if(GameSettings.TryHandleCommand(Environment.GetCommandLineArgs()))return;
         try { Start(); }
         catch (Exception ex) { MessageBox.Show(ex.GetBaseException().Message, "playsin boost", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
@@ -57,17 +60,64 @@ internal static class Program
         Application.SetCompatibleTextRenderingDefault(false);
         bool first;
         string sid=System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
-        using(var show=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\playsin-boost-show-"+sid,out first))
+        string channel=@"Local\playsin-boost-show-"+sid;
+        bool switching=false;
+        while(true)
         {
-            if(!first){show.Set();return;}
-            using(var window=new BoostWindow(new InstalledGameMode()))
+            using(var show=new EventWaitHandle(false,EventResetMode.AutoReset,channel,out first))
             {
-                var handle=window.Handle;
-                var listener=ThreadPool.RegisterWaitForSingleObject(show,(state,timeout)=>{
-                    try{window.BeginInvoke((Action)window.ShowFromTray);}catch(InvalidOperationException){}
-                },null,Timeout.Infinite,false);
-                try{Application.Run(window);}finally{listener.Unregister(null);}
+                if(first)
+                {
+                    if(switching&&MessageBox.Show("Предыдущее окно закрыто. Открыть playsin boost "+Version+"?\n\n"+
+                       AppDomain.CurrentDomain.BaseDirectory,"Смена версии BOOST",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                    using(var window=new BoostWindow(new InstalledGameMode{ProtectX3d=Power33.IsX3d()}))
+                    {
+                        var handle=window.Handle;
+                        var listener=ThreadPool.RegisterWaitForSingleObject(show,(state,timeout)=>{
+                            try{window.BeginInvoke((Action)window.ShowFromTray);}catch(InvalidOperationException){}
+                        },null,Timeout.Infinite,false);
+                        try{Application.Run(window);}finally{listener.Unregister(null);}
+                    }
+                    return;
+                }
+                show.Set();
             }
+            // Release our copy of the event before asking the other window to exit.
+            string oldPath,oldVersion;
+            FindOpenCopy(out oldPath,out oldVersion);
+            if(String.Equals(oldPath,Application.ExecutablePath,StringComparison.OrdinalIgnoreCase)&&oldVersion==Version)return;
+            string message=DesktopSwitch.Describe(oldPath,oldVersion,Application.ExecutablePath,Version,new InstalledGameMode().Read());
+            if(MessageBox.Show(message,"Смена версии BOOST",MessageBoxButtons.RetryCancel,MessageBoxIcon.Information,
+                MessageBoxDefaultButton.Button2)!=DialogResult.Retry)return;
+            switching=true;
+        }
+    }
+    private static void FindOpenCopy(out string path,out string version)
+    {
+        path=null;version=null;
+        using(var current=Process.GetCurrentProcess())
+        {
+            var candidates=Process.GetProcessesByName(current.ProcessName);
+            try
+            {
+                foreach(var candidate in candidates)
+                {
+                    try
+                    {
+                        if(candidate.Id==current.Id||candidate.SessionId!=current.SessionId)continue;
+                        var module=candidate.MainModule;
+                        var info=module.FileVersionInfo;
+                        if(!String.Equals(info.ProductName,"playsin boost",StringComparison.OrdinalIgnoreCase))continue;
+                        version=info.FileMajorPart+"."+info.FileMinorPart+"."+info.FileBuildPart;
+                        path=module.FileName;
+                        return;
+                    }
+                    catch(System.ComponentModel.Win32Exception){}
+                    catch(InvalidOperationException){}
+                    catch(IOException){}
+                }
+            }
+            finally {foreach(var candidate in candidates)candidate.Dispose();}
         }
     }
 
@@ -121,6 +171,7 @@ internal sealed partial class BoostWindow : Form
         web.DefaultBackgroundColor = BackColor;
         Controls.Add(web);
         StartTray();
+        Activated+=async (sender,args)=>await CheckPackOnFocus();
         Shown += Open;
     }
 
@@ -224,22 +275,29 @@ internal sealed partial class BoostWindow : Form
             switch(action)
             {
                 case "system": result=await Task.Run((Func<object>)Hardware.Read); break;
-                case "library": result=LibraryData(); break;
+                case "devices": result=await Task.Run((Func<object>)Tuning33.Devices); break;
+                case "tuneList": result=await Task.Run((Func<object>)Tuning33.Settings); break;
+                case "tuneChange": result=await ChangeSettings(data); break;
+                case "pulse": result=ReadPulse(); break;
+                case "library": result=await Task.Run((Func<object>)LibraryData); break;
                 case "menu": OpenMenu(checked((int)Number(data,"item"))); result=true; break;
-                case "history": result=games.History(); break;
+                case "history": await historyQueue; result=await Task.Run((Func<object>)games.History); break;
                 case "diagnostics":
                     if(diagnosticsBusy)throw new InvalidOperationException("Проверка уже запущена.");
                     diagnosticsBusy=true;
                     try {
-                        var paths=games.Paths();
-                        result=await Task.Run(()=>Diagnostics.Scan(paths,systemFolder));
+                        string warning;
+                        var paths=games.VisiblePaths(out warning);
+                        result=await Task.Run(()=>Diagnostics.Scan(paths,systemFolder,warning));
                     } finally {diagnosticsBusy=false;}
                     break;
                 case "recover": await RecoverMode(); result=lastMode; break;
                 case "pick": case "forget": case "relocate": result=EditLibrary(action,data); break;
                 case "profile": case "apply": case "restore": result=await Game(action,data); break;
                 case "license": result=Program.Text("notices.txt"); break;
-                case "gameMode": UpdateTray(); result=lastMode; break;
+                case "gameMode": await RefreshTrayAsync(); result=lastMode; break;
+                case "modeSettings": result=await Task.Run(()=>GameSettings.Snapshot(engine,systemFolder)); break;
+                case "saveModeSettings": result=await SaveModeSettings(data); break;
                 case "modeOn": case "modeOff":
                     await ChangeMode(action=="modeOn");
                     result=lastMode;
@@ -261,30 +319,57 @@ internal sealed partial class BoostWindow : Form
     private static readonly string systemFolder=Path.Combine(Path.GetPathRoot(Environment.SystemDirectory),"PLAYSIN333");
     private readonly GameLibrary games=new GameLibrary(Program.Data,systemFolder);
     private string scriptPath { get {return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"PLAYSIN BOOST 3.0.bat");} }
-    private bool PackReady()
+    private readonly Stopwatch packTimer=new Stopwatch();
+    private bool checkingPack, checkAgain;
+    private PackStatus InspectPack()
     {
-        try {
-            using(var f=File.OpenRead(scriptPath))
-            using(var sha=SHA256.Create())return sha.ComputeHash(f).SequenceEqual(Program.Resource("launcher.sha256"));
-        }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+        return PackStatus.Check(scriptPath,Program.Resource("launcher.sha256"),Program.Version);
+    }
+    private async Task CheckPackOnFocus()
+    {
+        if(IsDisposed||Disposing||web.CoreWebView2==null)return;
+        if(checkingPack){checkAgain=true;return;}
+        checkingPack=true;
+        try
+        {
+            // A quick return from Explorer must not leave the previous result
+            // visible until another focus event. Coalesce bursts of activations.
+            do
+            {
+                if(packTimer.IsRunning&&packTimer.ElapsedMilliseconds<2000)
+                    await Task.Delay(Math.Max(1,2000-(int)packTimer.ElapsedMilliseconds));
+                if(IsDisposed||Disposing||web.CoreWebView2==null)return;
+                checkAgain=false;
+                packTimer.Restart();
+                var packStatus=await Task.Run((Func<PackStatus>)InspectPack);
+                if(IsDisposed||Disposing||web.CoreWebView2==null)return;
+                web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {type="packStatus",packStatus}));
+            }while(checkAgain);
+        }
+        catch(COMException){}catch(InvalidOperationException){}
+        finally {checkingPack=false;}
     }
     private void OpenMenu(int item)
     {
-        if(!new[]{1,2,4,6,9,10,12,13,16}.Contains(item)||!PackReady())
-            throw new InvalidOperationException("Распакуй комплект 3.1.0 целиком и запусти приложение рядом с его BAT.");
+        if(!new[]{1,2,4,6,9,10,12,13,16,17}.Contains(item))throw new InvalidOperationException("Неизвестный пункт меню.");
+        var status=InspectPack();
+        if(status.state!="ready")throw new InvalidOperationException(status.detail);
         Process.Start(new ProcessStartInfo(scriptPath,item.ToString()){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(scriptPath)});
     }
     private AutoGameProfile[] AutoGameProfiles()
     {
         return games.AutoProfiles();
     }
-    private void RecordModeEvent(string title,string detail,bool failed=false)
+    private Task historyQueue=Task.FromResult(0);
+    private void RecordModeEvent(string title,string detail,bool failed=false,string sessionId=null,string stage=null,string game="")
     {
-        games.Record("mode",title,detail??"","",failed?"error":"ok");
+        historyQueue=historyQueue.ContinueWith(_=>games.Record("mode",title,detail??"",game,failed?"error":"ok",sessionId,stage),
+            TaskScheduler.Default);
     }
     private object LibraryData()
     {
-        return new {paths=games.Paths(),automatic=games.AutomaticPaths(),pack=PackReady(),warning=games.historyWarning};
+        var status=InspectPack();
+        return games.Snapshot(status.state=="ready",status);
     }
     private string KnownGame(Dictionary<string,object> data)
     {
@@ -294,7 +379,7 @@ internal sealed partial class BoostWindow : Form
     }
     private object EditLibrary(string action,Dictionary<string,object> data)
     {
-        if(profileBusy)throw new InvalidOperationException("Дождись завершения операции с профилем.");
+        if(profileBusy||savingGameSettings)throw new InvalidOperationException("Дождись завершения операции с профилем.");
         string old=action=="pick"?null:KnownGame(data),path=null;
         if(action!="forget")
         {
@@ -310,9 +395,10 @@ internal sealed partial class BoostWindow : Form
             var choice=path==null?"Убрать игру из библиотеки?":"Сменить путь? Автоматический режим для нового файла нужно включить заново.";
             if(!Confirm(choice+"\n\n"+old+"\n\nНастройки Windows и RTSS останутся. Если нужен возврат GPU, сначала восстанови его в профиле. Копии сохранятся."))return null;
         }
-        games.ChangePath(old,path); InvalidateAutoProfiles();
-        games.Record("profile",old==null?"Игра добавлена":path==null?"Игра убрана из библиотеки":"Изменён путь игры",
-            old!=null&&path!=null?old+" → "+path:path??old,path??old);
+        try {games.ChangePath(old,path);}
+        finally {InvalidateAutoProfiles();}
+        historyQueue=historyQueue.ContinueWith(_=>games.Record("profile",old==null?"Игра добавлена":path==null?"Игра убрана из библиотеки":"Изменён путь игры",
+            old!=null&&path!=null?old+" → "+path:path??old,path??old),TaskScheduler.Default);
         return new {path,library=LibraryData()};
     }
     private bool Confirm(string message)
@@ -332,7 +418,7 @@ internal sealed partial class BoostWindow : Form
     }
     private async Task<object> Game(string action,Dictionary<string,object> data)
     {
-        if(profileBusy)throw new InvalidOperationException("Дождись завершения операции с профилем.");
+        if(profileBusy||savingGameSettings)throw new InvalidOperationException("Дождись завершения операции с профилем.");
         string path=KnownGame(data);
         profileBusy=true;
         try
@@ -358,16 +444,25 @@ internal sealed partial class BoostWindow : Form
                 if(action=="apply"&&data.ContainsKey("enabled"))
                 {
                     options=new GamePreferences{enabled=Flag(data,"enabled"),power=Flag(data,"power"),downloads=Flag(data,"downloads"),close=Flag(data,"close")};
+                    if(data.ContainsKey("closePrograms")&&data["closePrograms"]!=null)
+                        options.closePrograms=GamePrograms.Validate(data["closePrograms"],false);
+                    if(data.ContainsKey("eco"))options.eco=Flag(data,"eco");
+                    if(options.enabled&&options.close&&options.closePrograms!=null&&options.closePrograms.Length==0)
+                        throw new InvalidDataException("Выбери программы для закрытия или отключи закрытие.");
                     if(options.enabled&&!File.Exists(path))throw new InvalidDataException("Проверь путь к игре.");
                     changes.Add(options.Describe());
-                    var mode=engine.Read();
-                    if(options.enabled&&options.close&&mode.options!=null)
+                    var mode=await engine.ReadAsync();
+                    if(options.enabled&&options.close&&options.closePrograms==null&&mode.options!=null)
                         changes.Add("При запуске игры BOOST попросит закрыться программы из списка игрового модуля. Сейчас в нём "+String.Join(", ",mode.options.programs)+".");
+                    if(options.enabled&&options.eco&&mode.options!=null)
+                        changes.Add("EcoQoS · "+String.Join(", ",mode.options.ecoPrograms.Except(options.close?(options.closePrograms??mode.options.programs):new string[0],StringComparer.OrdinalIgnoreCase)));
+                    if(options.enabled&&(options.eco||options.close&&options.closePrograms!=null)&&!mode.supportsLists)
+                        changes.Add("Для запуска потребуется обновить игровой модуль в параметрах режима.");
                 }
                 if(changes.Count==0)throw new InvalidDataException("Нет изменений.");
                 if(!Confirm(String.Join("\n",changes)+"\n\n"+path+"\n\nПодтвердить изменения?"))return null;
             }
-            var completed=new List<string>();
+            var result=new ProfileResult();
             foreach(var pair in targets)
             {
                 var kind=pair.Key;
@@ -376,31 +471,37 @@ internal sealed partial class BoostWindow : Form
                     var updated=json.Deserialize<Dictionary<string,object>>(await Task.Run(()=>RunWorker(path,restore?"restore":"save",kind,before[kind],pair.Value)));
                     var raw=updated[kind.ToLowerInvariant()];
                     string summary=kind+" · "+Label(kind,before[kind])+" → "+(raw==null?"повторное чтение недоступно":Label(kind,Convert.ToInt64(raw)));
-                    completed.Add(summary);
-                    games.Record("profile",restore?"Возврат "+kind:"Изменение "+kind,summary,path);
+                    result.Saved(kind,summary);
+                    await Task.Run(()=>games.Record("profile",restore?"Возврат "+kind:"Изменение "+kind,summary,path));
                 }
                 catch(Exception ex)
                 {
-                    string reason=(completed.Count>0?"Уже сохранено "+String.Join(", ",completed)+". ":"")+kind+" · "+ex.GetBaseException().Message;
-                    games.Record("profile","Ошибка сохранения",reason,path,"error");
-                    throw new InvalidOperationException(reason);
+                    string reason=kind+" · "+ex.GetBaseException().Message;
+                    historyQueue=historyQueue.ContinueWith(_=>games.Record("profile","Ошибка сохранения",reason,path,"error"),TaskScheduler.Default);
+                    result.Failed(reason);
+                    break;
                 }
             }
-            if(options!=null)
+            if(options!=null&&!result.partial)
             {
-                var old=games.Get(path);
-                try {games.Set(path,options); InvalidateAutoProfiles();}
+                try
+                {
+                    var old=games.Get(path);
+                    games.Set(path,options); InvalidateAutoProfiles();
+                    result.Saved("options",options.Describe());
+                    await Task.Run(()=>games.Record("profile","Параметры игры",old.Describe()+" → "+options.Describe(),path));
+                }
                 catch(Exception ex)
                 {
-                    string message=(completed.Count>0?"Уже сохранено "+String.Join(", ",completed)+". ":"")+"Автоматический режим не сохранён. "+ex.Message;
-                    games.Record("profile","Ошибка профиля",message,path,"error");
-                    throw new InvalidOperationException(message);
+                    string message="Автоматический режим не сохранён. "+ex.Message;
+                    historyQueue=historyQueue.ContinueWith(_=>games.Record("profile","Ошибка профиля",message,path,"error"),TaskScheduler.Default);
+                    result.Failed(message);
                 }
-                games.Record("profile","Параметры игры",old.Describe()+" → "+options.Describe(),path);
-                completed.Add(options.Describe());
             }
-            var rawProfile=await Task.Run(()=>RunWorker(path,"read","GPU",0,0));
-            return new {values=json.DeserializeObject(rawProfile),options=games.Get(path),changes=completed,warning=games.historyWarning};
+            await Task.Run(()=>result.ReadBack(
+                ()=>new JavaScriptSerializer().DeserializeObject(RunWorker(path,"read","GPU",0,0)),
+                ()=>games.Get(path),games.historyWarning));
+            return result;
         }
         finally {profileBusy=false;}
     }
@@ -410,7 +511,9 @@ internal sealed partial class BoostWindow : Form
         {
             ps.AddScript(worker).AddParameter("GamePath",path).AddParameter("Action",action).AddParameter("Kind",kind).AddParameter("Expected",expected).AddParameter("Target",target);
             var output=ps.Invoke();
-            if(ps.HadErrors || output.Count!=1)throw new InvalidOperationException(ps.Streams.Error.Count>0?ps.Streams.Error[0].ToString():"Не удалось прочитать профиль.");
+            // Caught per-field errors also set HadErrors. The worker returns them
+            // as notes so that the other fields can still be read independently.
+            if(ps.Streams.Error.Count>0 || output.Count!=1)throw new InvalidOperationException(ps.Streams.Error.Count>0?ps.Streams.Error[0].ToString():"Не удалось прочитать профиль.");
             return output[0].ToString();
         }
     }
@@ -418,7 +521,7 @@ internal sealed partial class BoostWindow : Form
 
 internal static class Hardware
 {
-    private static string Query(string table,string key)
+    internal static string Query(string table,string key)
     {
         try
         {

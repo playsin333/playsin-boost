@@ -75,7 +75,7 @@ def main():
     if args.release_manifest:
         release = {'Schema': 1, 'Product': 'PLAYSIN BOOST', 'Version': version, 'ArchiveUrl': args.archive_url, 'Sha256': hashlib.sha256(args.output.read_bytes()).hexdigest()}
         args.release_manifest.parent.mkdir(parents=True, exist_ok=True)
-        args.release_manifest.write_text(json.dumps(release, indent=2) + '\n')
+        args.release_manifest.write_bytes((json.dumps(release, indent=2) + '\n').encode('utf-8'))
     print(f'Created and verified {args.output} ({len(entries)} files)')
 
 if __name__ == '__main__':

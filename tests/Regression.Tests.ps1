@@ -79,8 +79,10 @@ function Nvidia-Case($Version,$StopFails) {
     $script:Errors=0;$script:Stops=0;$script:Starts=0
     [IO.File]::WriteAllText((Join-Path $DrsDir 'profiles.bin'),'current')
     function Get-CimInstance {return @{Name='NVIDIA';DriverVersion=$Version}}
-    function Stop-Service { $script:Stops++;if ($StopFails) {throw 'stop failed'} }
-    function Start-Service {$script:Starts++}
+    $script:NvidiaState='Running'
+    function Get-Service { return @{Status=$script:NvidiaState} }
+    function Stop-Service { $script:Stops++;if ($StopFails) {throw 'stop failed'}; $script:NvidiaState='Stopped' }
+    function Start-Service {$script:Starts++; $script:NvidiaState='Running'}
     Undo-Nvidia @{NvDrs=$true;NvDriver='1.0'}
     return @{Errors=$script:Errors;Stops=$script:Stops;Starts=$script:Starts;Data=[IO.File]::ReadAllText((Join-Path $DrsDir 'profiles.bin'))}
 }

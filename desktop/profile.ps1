@@ -21,7 +21,11 @@ foreach ($field in @('GPU','FPS')) {
         if ($field -eq 'FPS' -and $missing) {throw 'Файл игры не найден.'}
         if ($field -eq 'FPS' -and -not $rtss) {throw 'Для лимита кадров нужен RivaTuner Statistics Server (RTSS).'}
         $result[$key]=Get-SingleGameValue $GamePath $field $rtss
-        $result[$key+'Backup']=Test-Path -LiteralPath (Get-SingleGameBackup $GamePath $field $rtss) -PathType Leaf
+        try {
+            $info=Get-SingleGameRestoreInfo $GamePath $field $rtss
+            $result[$key+'Restore']=$info
+            $result[$key+'Backup']=($null -ne $info)
+        } catch { $result[$key+'RestoreNote']=$_.Exception.Message }
     } catch { $result[$key+'Note']=$_.Exception.Message }
 }
-$result | ConvertTo-Json -Compress
+$result | ConvertTo-Json -Depth 4 -Compress

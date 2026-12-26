@@ -55,3 +55,48 @@ jobs:
         run: '& tests/Update.Tests.ps1'
       - name: Verify tuning with mocked system commands
         run: '& tests/Tuning.Tests.ps1'
+      - name: Verify interrupted writes and recovery
+        run: |
+          & tests/RecoveryAudit.Tests.ps1
+          & tests/RecoveryTransactions.Tests.ps1
+      - name: Verify per-game settings and session lifecycle
+        run: |
+          & tests/GameProfileSafety.Tests.ps1
+          & tests/GameSessionAudit.Tests.ps1
+      - name: Verify incomplete checks and measurements
+        run: |
+          & tests/CheckerSummary.Tests.ps1
+          & tests/PlanMetrics.Tests.ps1
+      - name: Verify native state handling
+        run: '& desktop/tests/Test-NativeRegression.ps1'
+      - name: Verify per-setting recovery and hardware profiles
+        run: |
+          & desktop/tests/Test-TuneJournal.ps1
+          & desktop/tests/Test-Graphics33.ps1
+          & desktop/tests/Test-Power33.ps1
+          & desktop/tests/Test-GameSettings.ps1
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare shipped desktop resources with the source tree
+        run: python desktop/verify_payload.py --extract interface.html
+      - name: Verify the embedded profile worker with simulated GPU and RTSS settings
+        run: '& desktop/tests/Test-ProfileWorker.ps1'
+      - name: Build a fresh x64 executable
+        run: |
+          python -m pip install Pillow
+          python desktop/build.py --output rebuilt.exe
+          python desktop/verify_payload.py --binary rebuilt.exe
+      - name: Install browser test runner
+        run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - run: node desktop/tests/InterfaceTests.cjs interface.html
+      - run: node desktop/tests/DraftTests.cjs interface.html
+      - run: node desktop/tests/ExperienceTests.cjs interface.html
+      - run: node desktop/tests/SettingsTests.cjs interface.html

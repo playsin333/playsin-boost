@@ -16,10 +16,11 @@ internal sealed partial class BoostWindow
     private readonly ToolStripMenuItem exitItem=new ToolStripMenuItem();
     private readonly Timer trayPoll=new Timer{Interval=2000};
     private Icon activeIcon;
-    private ModeState lastMode;
+    private ModeState lastMode, snapshot=new ModeState{phase="loading",detail=""};
     private AutoGameProfile[] autoProfiles;
     private DateTime retryProfilesAfter;
     private string lastMessage, pendingOperation, previousPhase;
+    private string previousSession, previousGame;
     private bool allowExit, shownHint, closingFromMenu, scanning;
 
     private void StartTray()
@@ -30,12 +31,12 @@ internal sealed partial class BoostWindow
         trayMenu.Items.Add(toggleItem);
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add(exitItem);
-        trayMenu.Opening+=(s,e)=>UpdateTray();
+        trayMenu.Opening+=async (s,e)=>await RefreshTrayAsync();
         toggleItem.Click+=async (s,e)=>{
             try
             {
                 if(lastMode.phase=="recovery")await RecoverMode();
-                else await ChangeMode(lastMode.phase!="on");
+                else await ChangeMode(!lastMode.canStop);
             }
             catch(Exception ex){NotifyError(ex.Message);}
         };
@@ -92,31 +93,34 @@ internal sealed partial class BoostWindow
     private async Task PollGames()
     {
         if(scanning||closingFromMenu||allowExit||IsDisposed)return;
-        if(pendingOperation!=null||profileBusy){UpdateTray();return;}
+        if(pendingOperation!=null||profileBusy||savingGameSettings||tuningBusy)return;
         scanning=true;
-        ModeState snapshot=null;
         try
         {
             if(autoProfiles==null)
             {
-                if(DateTime.UtcNow<retryProfilesAfter)return;
+                if(DateTime.UtcNow<retryProfilesAfter){await RefreshTrayAsync();return;}
                 retryProfilesAfter=DateTime.UtcNow.AddMinutes(1);
-                autoProfiles=AutoGameProfiles();
+                DateTime requested=retryProfilesAfter;
+                var loaded=await Task.Run((Func<AutoGameProfile[]>)AutoGameProfiles);
+                if(requested!=retryProfilesAfter||IsDisposed||allowExit||closingFromMenu)return;
+                autoProfiles=loaded;
             }
             var profiles=autoProfiles;
-            var paths=profiles.Length==0?new string[0]:await Task.Run(()=>AutomaticMode.RunningPaths(profiles));
-            if(IsDisposed||allowExit||closingFromMenu||pendingOperation!=null||profileBusy)return;
+            var scan=profiles.Length==0?new GameProcessScan():await Task.Run(()=>AutomaticMode.RunningGames(profiles));
+            var current=await engine.LatestAsync();
+            if(IsDisposed||allowExit||closingFromMenu||pendingOperation!=null||profileBusy||savingGameSettings||tuningBusy)return;
             // Respect a changed checkbox or a removed game while scanning.
-            if(profiles!=autoProfiles)return;
-            snapshot=engine.Read();
-            var candidate=automatic.Observe(snapshot,profiles,paths);
+            if(profiles!=autoProfiles||!engine.IsCurrent(current))return;
+            var candidate=automatic.ObserveScan(current,profiles,scan);
+            UpdateTray(current);
             if(candidate==null)return;
+            engine.Invalidate();
             pendingOperation="starting";
             try
             {
-                UpdateTray(snapshot);
-                snapshot=null;
-                await engine.StartAutomaticAsync(candidate);
+                UpdateTray();
+                await Task.Run(()=>engine.StartAutomaticAsync(candidate));
             }
             catch(Exception ex)
             {
@@ -126,32 +130,53 @@ internal sealed partial class BoostWindow
                 if(!IsDisposed&&!Visible)tray.ShowBalloonTip(5000,Text,message,ToolTipIcon.Warning);
             }
             finally {pendingOperation=null;}
+            await RefreshTrayAsync();
         }
-        catch(Exception ex){automatic.ScanFailed(ex.GetBaseException().Message);}
-        finally {scanning=false;UpdateTray(snapshot);}
+        catch(Exception ex){automatic.ScanFailed(ex.GetBaseException().Message);UpdateTray();}
+        finally {scanning=false;}
     }
 
     private void ObserveSession(ModeState state)
     {
-        if(state.phase=="transition"||state.phase=="error"||state.phase==previousPhase)return;
+        if(state.phase=="transition"||state.phase=="error"||state.phase=="loading"||state.phase=="starting")return;
+        string id=state.sessionId;
+        bool different=id!=null&&id!=previousSession;
+        if(state.phase==previousPhase&&!different)return;
         string before=previousPhase;
         previousPhase=state.phase;
+        if(state.phase=="on"||state.phase=="recovery")
+        {
+            previousSession=id;
+            previousGame=state.gamePath??state.autoPath??"";
+        }
         if(before==null)return;
         if(state.phase=="on")
-            RecordModeEvent("Игровой режим включён",state.automatic?"Автопрофиль · "+state.autoPath:"Ручное включение");
+            RecordModeEvent(state.partial?"Игровой режим включён частично":"Игровой режим включён",
+                ((state.automatic?"Автопрофиль · "+state.autoPath:"Ручное включение")+"\n"+state.detail).Trim(),false,id,"start",previousGame);
         else if(state.phase=="recovery")
-            RecordModeEvent("Игровой сеанс прерван",state.detail,true);
+            RecordModeEvent("Игровой сеанс прерван",state.detail,true,id,"interrupted",previousGame);
         else if(before=="on"||before=="recovery")
-            RecordModeEvent(before=="recovery"?"Игровой режим восстановлен":"Игровой режим выключен","Модуль завершил сеанс.");
+        {
+            RecordModeEvent(before=="recovery"?"Игровой режим восстановлен":"Игровой режим выключен","Модуль завершил сеанс.",
+                false,previousSession,"end",previousGame);
+            previousSession=null;previousGame=null;
+        }
     }
 
-    private void UpdateTray(ModeState snapshot=null)
+    private async Task RefreshTrayAsync()
+    {
+        if(IsDisposed||allowExit)return;
+        var current=await engine.LatestAsync();
+        if(engine.IsCurrent(current))UpdateTray(current);
+    }
+
+    private void UpdateTray(ModeState current=null)
     {
         if(IsDisposed || allowExit)return;
-        var state=snapshot??engine.Read();
-        ObserveSession(state);
+        if(current!=null){snapshot=current;ObserveSession(current);}
+        var state=snapshot.Copy();
         automatic.Describe(state);
-        if(pendingOperation!=null)state.phase=pendingOperation;
+        if(pendingOperation!=null){state.phase=pendingOperation;state.canStop=false;}
         lastMode=state;
         string payload=json.Serialize(new {type="gameMode",state});
         if(payload==lastMessage)return;
@@ -160,7 +185,8 @@ internal sealed partial class BoostWindow
         string title;
         switch(state.phase)
         {
-            case "on": title=state.automatic?"Игровой режим · авто":"Игровой режим включён"; break;
+            case "loading": title="Проверяем игровой режим…";break;
+            case "on": title=state.partial?"Игровой режим включён частично":state.automatic?"Игровой режим · авто":"Игровой режим включён"; break;
             case "off": title="Игровой режим выключен"; break;
             case "starting": title="Игровой режим включается…";break;
             case "stopping": title="Игровой режим выключается…";break;
@@ -171,52 +197,68 @@ internal sealed partial class BoostWindow
         }
         tray.Text="playsin boost · "+title;
         tray.Icon=active?activeIcon:Icon;
-        toggleItem.Enabled=!closingFromMenu&&(active||state.phase=="off"||state.phase=="recovery");
-        toggleItem.Text=active?"Выключить игровой режим":state.phase=="off"?"Включить игровой режим":state.phase=="recovery"?"Восстановить настройки и оставить режим выключенным":title;
-        exitItem.Enabled=pendingOperation==null&&!closingFromMenu;
-        exitItem.Text=active?"Выключить режим и выйти":"Выйти";
-        if(Visible && web.CoreWebView2!=null)web.CoreWebView2.PostWebMessageAsJson(payload);
+        toggleItem.Enabled=!closingFromMenu&&(state.canStop||state.phase=="off"||state.phase=="recovery");
+        toggleItem.Text=state.canStop?"Выключить игровой режим":state.phase=="off"?"Включить игровой режим":state.phase=="recovery"?"Восстановить настройки и оставить режим выключенным":title;
+        exitItem.Enabled=pendingOperation==null&&!closingFromMenu&&state.phase!="starting";
+        exitItem.Text=state.canStop?"Выключить режим и выйти":"Выйти";
+        if(Visible && web.CoreWebView2!=null)
+            try {web.CoreWebView2.PostWebMessageAsJson(payload);}
+            catch(COMException){lastMessage=null;}
+            catch(InvalidOperationException){lastMessage=null;}
     }
     private async Task RecoverMode()
     {
-        if(pendingOperation!=null||closingFromMenu)throw new InvalidOperationException("Дождись завершения переключения.");
+        if(pendingOperation!=null||closingFromMenu||savingGameSettings||tuningBusy)throw new InvalidOperationException("Дождись завершения переключения.");
         automatic.PauseUntilExit();
+        engine.Invalidate();
         pendingOperation="recovering";
-        try {UpdateTray();await engine.RecoverAsync();}
-        catch(Exception ex){RecordModeEvent("Ошибка восстановления режима",ex.GetBaseException().Message,true);throw;}
-        finally {pendingOperation=null;UpdateTray();}
+        string error=null;
+        try {UpdateTray();await Task.Run(()=>engine.RecoverAsync());}
+        catch(Exception ex){error=ex.GetBaseException().Message;RecordModeEvent("Ошибка восстановления режима",error,true,previousSession,"recovery",previousGame);}
+        finally {pendingOperation=null;}
+        await RefreshTrayAsync();
+        if(error!=null)throw new InvalidOperationException(error);
     }
     private async Task ChangeMode(bool enable)
     {
-        if(pendingOperation!=null)throw new InvalidOperationException("Дождись завершения переключения.");
+        if(pendingOperation!=null||savingGameSettings||tuningBusy)throw new InvalidOperationException("Дождись завершения переключения.");
+        engine.Invalidate();
         pendingOperation=enable?"starting":"stopping";
+        string error=null;
         try
         {
-            var state=engine.Read();
+            var state=await engine.ReadAsync();
+            bool confirmed=true;
             if(enable && state.phase=="off" && state.options!=null && state.options.programs.Length>0 && state.options.force)
             {
                 ShowFromTray();
                 string list=String.Join(", ",state.options.programs);
-                if(MessageBox.Show(this,"Настроено принудительное закрытие приложений: "+list+".\n\nСохрани работу. Включить режим?",Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
+                confirmed=MessageBox.Show(this,"Настроено принудительное закрытие приложений: "+list+".\n\nСохрани работу. Включить режим?",Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.OK;
             }
-            if(!enable)automatic.PauseUntilExit();
-            UpdateTray();
-            await engine.SetAsync(enable);
+            if(confirmed)
+            {
+                if(!enable)automatic.PauseUntilExit();
+                UpdateTray();
+                await Task.Run(()=>engine.SetAsync(enable));
+            }
         }
-        catch(Exception ex){RecordModeEvent("Ошибка переключения режима",ex.GetBaseException().Message,true);throw;}
-        finally {pendingOperation=null;if(!IsDisposed)UpdateTray();}
+        catch(Exception ex){error=ex.GetBaseException().Message;RecordModeEvent("Ошибка переключения режима",error,true);}
+        finally {pendingOperation=null;}
+        await RefreshTrayAsync();
+        if(error!=null)throw new InvalidOperationException(error);
     }
     private async Task ExitFromMenu()
     {
         if(closingFromMenu || pendingOperation!=null)return;
-        if(profileBusy){NotifyError("Дождись завершения операции с профилем.");return;}
+        if(profileBusy||savingGameSettings||tuningBusy){NotifyError("Дождись завершения настройки.");return;}
         closingFromMenu=true;
+        engine.Invalidate();
         try
         {
-            var state=engine.Read();
-            for(int i=0;i<20&&state.phase=="transition";i++){await Task.Delay(250);state=engine.Read();}
-            if(state.phase=="on")await ChangeMode(false);
-            else if(state.phase=="transition")throw new InvalidOperationException("Модуль всё ещё меняет состояние.");
+            var state=await engine.ReadAsync();
+            for(int i=0;i<20&&(state.phase=="transition"||state.phase=="starting");i++){await Task.Delay(250);state=await engine.ReadAsync();}
+            if(state.canStop)await ChangeMode(false);
+            else if(state.phase=="transition"||state.phase=="starting")throw new InvalidOperationException("Модуль всё ещё меняет состояние.");
             else if(state.phase=="recovery"||state.phase=="error")throw new InvalidOperationException(state.detail);
         }
         catch(Exception ex)
@@ -225,6 +267,7 @@ internal sealed partial class BoostWindow
             if(MessageBox.Show(this,ex.Message+"\n\nЗакрыть приложение без подтверждения возврата настроек?",Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes){closingFromMenu=false;lastMessage=null;UpdateTray();return;}
         }
         allowExit=true;
+        await historyQueue;
         Close();
     }
     protected override void OnFormClosing(FormClosingEventArgs e)
