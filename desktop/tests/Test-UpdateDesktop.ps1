@@ -15,7 +15,15 @@ try {
     $files=@('Updates.cs','InstalledGameMode.cs','AutomaticMode.cs','tests\UpdateDesktopTests.cs') | ForEach-Object {Join-Path $desktop $_}
     & $compiler /nologo /utf8output /codepage:65001 /platform:x64 /target:exe /warnaserror+ /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll ("/r:"+$psDll.FullName) ("/out:"+$out) @files
     if ($LASTEXITCODE) {throw 'Failed to compile updater tests'}
-    & $out (Join-Path $root 'playsin boost.exe') (Join-Path $root ('releases/v'+$version+'/PLAYSIN-BOOST-'+$version+'.zip'))
+    # Keep the first GUI updater as an independent compatibility baseline.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $previousZip=Join-Path $root 'releases/v3.4.1/PLAYSIN-BOOST-3.4.1.zip'
+    if ((Get-FileHash -LiteralPath $previousZip).Hash -cne '3C4D232EE814A88BE064D9EF91252D94933939A7096DBA562691D7684B894983') {throw 'Unexpected 3.4.1 baseline'}
+    $previous=Join-Path $work 'previous.bin'
+    $zip=[IO.Compression.ZipFile]::OpenRead($previousZip)
+    try { [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('PLAYSIN BOOST 3.4.1/playsin boost.exe'),$previous) }
+    finally { $zip.Dispose() }
+    & $out (Join-Path $root 'playsin boost.exe') (Join-Path $root ('releases/v'+$version+'/PLAYSIN-BOOST-'+$version+'.zip')) $previous
     if ($LASTEXITCODE) {throw 'Native updater tests failed'}
 } finally {
     $full=[IO.Path]::GetFullPath($work)

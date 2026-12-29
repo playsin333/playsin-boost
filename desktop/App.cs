@@ -21,8 +21,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("playsin boost")]
 [assembly: AssemblyProduct("playsin boost")]
 [assembly: AssemblyDescription("Настройка профилей игр и управление игровым режимом BOOST")]
-[assembly: AssemblyVersion("3.4.1.0")]
-[assembly: AssemblyFileVersion("3.4.1.0")]
+[assembly: AssemblyVersion("3.4.2.0")]
+[assembly: AssemblyFileVersion("3.4.2.0")]
 
 internal static class Program
 {

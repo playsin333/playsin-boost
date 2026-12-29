@@ -104,8 +104,10 @@ internal static class BoostUpdates
         return result[0].ToString();
     }
 
-    private static Dictionary<string,string> Call(string directory,string systemRoot,string current,UpdatePlan plan,bool install)
+    private static string UserDestination {get{return Path.Combine(Program.Data,"versions");}}
+    private static Dictionary<string,string> Call(string directory,string systemRoot,string current,UpdatePlan plan,string destination)
     {
+        bool install=destination!=null;
         string work=Path.Combine(Path.GetTempPath(),"playsin-update-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
@@ -121,7 +123,8 @@ internal static class BoostUpdates
                 if(install)
                 {
                     ps.AddParameter("TargetVersion",plan.Version).AddParameter("ArchiveUrl",plan.Url)
-                        .AddParameter("Sha256",plan.Hash).AddParameter("Destination",Destination(directory));
+                        .AddParameter("Sha256",plan.Hash).AddParameter("Destination",destination)
+                        .AddParameter("UserDestination",UserDestination);
                 }
                 return new JavaScriptSerializer().Deserialize<Dictionary<string,string>>(Run(ps));
             }
@@ -148,7 +151,7 @@ internal static class BoostUpdates
     internal static UpdatePlan Check(string directory,string root,string current,string file)
     {
         var plan=new UpdatePlan{File=file};
-        var data=Call(directory,root,current,plan,false);
+        var data=Call(directory,root,current,plan,null);
         if(data["Version"]==current)return null;
         plan.Version=data["Version"];
         plan.Hash=data["Sha256"];
@@ -159,10 +162,12 @@ internal static class BoostUpdates
     }
     internal static string Install(string directory,string root,string current,UpdatePlan plan)
     {
-        var data=Call(directory,root,current,plan,true);
+        string destination=Destination(directory);
+        var data=Call(directory,root,current,plan,destination);
         string file=Path.GetFullPath(data["Executable"]);
-        string expected=Path.Combine(Destination(directory),"PLAYSIN BOOST "+plan.Version,"playsin boost.exe");
-        if(!String.Equals(file,expected,StringComparison.OrdinalIgnoreCase))
+        string relative=Path.Combine("PLAYSIN BOOST "+plan.Version,"playsin boost.exe");
+        if(!String.Equals(file,Path.Combine(destination,relative),StringComparison.OrdinalIgnoreCase)&&
+           !String.Equals(file,Path.Combine(UserDestination,relative),StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Проверь папку обновления.");
         using(var stream=File.OpenRead(file))
         using(var sha=SHA256.Create())

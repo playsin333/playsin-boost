@@ -3,7 +3,7 @@ param(
     [ValidateSet('check','install')][string]$Action,
     [string]$PackDir,[string]$P3Root,[string]$P3Version,[string]$Directory,
     [string]$LocalFile,[string]$TargetVersion,[string]$ArchiveUrl,[string]$Sha256,
-    [string]$Destination
+    [string]$Destination,[string]$UserDestination
 )
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
@@ -15,6 +15,7 @@ if ($PSVersionTable.PSVersion.Major -eq 5) {
 $GameFile=Join-Path $P3Root 'game.json'
 $GameFlag=Join-Path $P3Root 'game-off.flag'
 $BR=@{Tag='PLAYSIN333'}
+$DefaultSource='https://raw.githubusercontent.com/playsin333/playsin-boost/main/boost-release.json'
 # <update-functions>
 
 function Copy-LocalRelease {
@@ -39,7 +40,7 @@ function Read-DesktopRelease {
         return @{Version=$meta.Version;Sha256=(Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash;ArchiveUrl='';Source=''}
     }
     $source=Get-BoostUpdateSource
-    if (!$source) {$source='https://raw.githubusercontent.com/playsin333/playsin-boost/main/boost-release.json'}
+    if (!$source) {$source=$DefaultSource}
     $release=Get-OnlineBoostRelease $source $Directory
     if (!$release) {return @{Version=$P3Version}}
     return @{Version=[string]$release.Version;Sha256=[string]$release.Sha256;ArchiveUrl=[string]$release.ArchiveUrl;Source=([uri]$source).Host}
@@ -79,6 +80,18 @@ function Test-StagedDesktopRelease([string]$Root,$Meta,[string]$ZipFile) {
     return ($remaining.Count -eq 0)
 }
 
+function Stage-DesktopRelease([string]$Parent,$Meta,[string]$ZipFile) {
+    $target=Join-Path $Parent ('PLAYSIN BOOST '+$TargetVersion)
+    if (Test-Path -LiteralPath $target -ErrorAction Stop) {
+        if (!(Test-StagedDesktopRelease $target $Meta $ZipFile)) {
+            throw ('Папка этой версии отличается от архива и сохранена без изменений. Проверь её перед повторной попыткой. '+$target)
+        }
+    } else {
+        [void](Install-BoostPackage $ZipFile $Parent $P3Version)
+    }
+    return $target
+}
+
 function Install-DesktopRelease {
     Assert-GameRepairIdle
     if (!$TargetVersion -or [version]$TargetVersion -le [version]$P3Version -or $Sha256 -notmatch '^[0-9a-f]{64}$') {
@@ -95,7 +108,6 @@ function Install-DesktopRelease {
     $meta=Get-BoostPackage $copy
     Confirm-DesktopRelease $meta
     if ($meta.Version -cne $TargetVersion) {throw 'Версия комплекта изменилась. Повтори проверку.'}
-    $root=Join-Path $Destination ('PLAYSIN BOOST '+$TargetVersion)
     $locked=$false
     try {
         if (Test-Path -LiteralPath $P3Root -PathType Container -ErrorAction Stop) {
@@ -103,12 +115,24 @@ function Install-DesktopRelease {
             $locked=$true
         }
         Assert-GameRepairIdle
-        if (Test-Path -LiteralPath $root -ErrorAction Stop) {
-            if (!(Test-StagedDesktopRelease $root $meta $copy)) {
-                throw ('Папка этой версии отличается от архива и сохранена без изменений. Проверь её перед повторной попыткой. '+$root)
+        try {
+            $root=Stage-DesktopRelease $Destination $meta $copy
+        } catch [UnauthorizedAccessException] {
+            # Retain the old installation. Never relocate a custom feed or
+            # accept a different parent override just to avoid a permissions error.
+            if (!$UserDestination -or $UserDestination -eq $Destination) {throw}
+            $source=Get-BoostUpdateSource
+            if ($source -and $source -cne $DefaultSource) {
+                throw 'Сохрани свой источник обновлений. Перенеси Boost и файл источника в доступную для записи папку и повтори.'
             }
-        } else {
-            [void](Install-BoostPackage $copy $Destination $P3Version)
+            Assert-GameRepairIdle
+            [void][IO.Directory]::CreateDirectory($UserDestination)
+            $userFolder=Get-Item -LiteralPath $UserDestination -Force -ErrorAction Stop
+            if (($userFolder.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Test-Path -LiteralPath (Join-Path $UserDestination 'PLAYSIN-BOOST-update-source.json') -ErrorAction Stop)) {
+                throw 'Проверь папку версий Boost в профиле Windows. Она содержит ссылку или собственный источник обновлений.'
+            }
+            $root=Stage-DesktopRelease $UserDestination $meta $copy
         }
         Assert-GameRepairIdle
         return @{Executable=(Join-Path $root 'playsin boost.exe');Sha256=$meta.Hashes['playsin boost.exe']}

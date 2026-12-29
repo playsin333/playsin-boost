@@ -20,7 +20,7 @@ SOURCES = ("App.cs", "Tray.cs", "InstalledGameMode.cs", "AutomaticMode.cs", "Lib
            "TuneItem.cs", "TuneJournal.cs", "UserSettings.cs", "Tuning33.cs", "Graphics33.cs", "Power33.cs", "GameSettings.cs", "ModuleReadiness.cs",
            "GameDiscovery.cs", "SupportReport.cs", "DesktopActions.cs", "Updates.cs", "UpdateWindow.cs")
 MANIFEST = """<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-<assemblyIdentity name="PlaysinBoost" version="3.4.1.0" processorArchitecture="amd64" type="win32"/>
+<assemblyIdentity name="PlaysinBoost" version="3.4.2.0" processorArchitecture="amd64" type="win32"/>
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
 <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application></compatibility>
 <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application>

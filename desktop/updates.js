@@ -42,7 +42,7 @@ function updatesPage(){
     alert('Сначала заверши игровой сеанс и проверь возврат временных настроек.')+actions(link('mode','Игровой режим'))):'')+
    (next?section('Доступен Boost '+next.version,
     line(next.local?'Выбранный архив':'Источник обновления',next.source)+
-    note('Boost откроется в новой версии. Старая папка и настройки сохранятся. '+description)+
+    note('Boost сохранит старую папку и настройки. Если запись рядом с программой запрещена, новая версия откроется из папки пользователя. '+description)+
     (next.local?note('Устанавливай только архив, которому доверяешь.'):'')+
     (edits.length?alert('Перед перезапуском сохрани или сбрось изменения.')+actions(...edits):'')+
     actions(localBtn('install-update','Обновить и перезапустить',true,blocked||!!edits.length||scanning),

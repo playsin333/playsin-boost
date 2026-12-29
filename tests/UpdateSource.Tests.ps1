@@ -36,7 +36,24 @@ try {
         $caught=$false;try { [void](Get-BoostUpdateSource) } catch {$caught=$true}
         Check $caught 'invalid source rejected'
     }
-    Write-Host 'SUCCESS: 9 isolated update-source checks; no tuning or network operations.'
+    # Use the real root path syntax. Never read or write a source on that drive.
+    & {
+        $PackDir=[IO.Path]::GetPathRoot($work)
+        $expected=Join-Path $PackDir 'PLAYSIN-BOOST-update-source.json'
+        function Test-Path($LiteralPath,$PathType) {
+            if ($LiteralPath -cne $expected -or $PathType -ne 'Leaf') {throw 'Unexpected root lookup'}
+            return $present
+        }
+        function Read-Json($File) {
+            if ($File -cne $expected) {throw 'Unexpected source'}
+            return @{ManifestUrl='https://example.invalid/root.json'}
+        }
+        $present=$false
+        Check ($null -eq (Get-BoostUpdateSource)) 'drive root without a source falls back to default'
+        $present=$true
+        Check ((Get-BoostUpdateSource) -ceq 'https://example.invalid/root.json') 'drive root source is respected'
+    }
+    Write-Host 'SUCCESS: 11 isolated update-source checks; no tuning or network operations.'
 } finally {
     [IO.File]::Delete($parent);[IO.File]::Delete($bundled)
     [IO.Directory]::Delete($PackDir);[IO.Directory]::Delete($work)

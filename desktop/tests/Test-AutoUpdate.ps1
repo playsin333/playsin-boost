@@ -54,7 +54,7 @@ function Old-Worker([string]$version) {
     function Get-SignBlock {return @()}
     return Get-NestedText 'Game' $GameBody $false
 }
-function Run-Sync([string]$from='3.4.0',[string]$expected='') {
+function Run-Sync([string]$from='3.4.1',[string]$expected='') {
     if (!$expected -and (Test-Path -LiteralPath $state)) {$expected=Fingerprint $state}
     Run-Worker $module @{ImageDirectory=$work;InstallRoot=$install;ExpectedState=$expected;ExpectedVersion=$from}
 }
@@ -115,7 +115,7 @@ function Wait-Key {throw 'No prompts allowed'}
     $stateHash=Fingerprint $state
     $registryHash=Fingerprint $reg
     Confirm-Auto ((Run-Sync) -eq 'missing' -and !(Test-Path -LiteralPath $game)) 'no creation of a missing worker'
-    foreach ($from in '3.0.18','3.1.0','3.2.0','3.3.0','3.4.0') {
+    foreach ($from in '3.0.18','3.1.0','3.2.0','3.3.0','3.4.0','3.4.1') {
         [IO.File]::Delete($taskMarker)
         $old=Old-Worker $from
         Put-File $game $old
@@ -129,7 +129,7 @@ function Wait-Key {throw 'No prompts allowed'}
         $time=[IO.File]::GetLastWriteTimeUtc($game)
         Confirm-Auto ((Run-Sync) -eq 'current' -and $time -eq [IO.File]::GetLastWriteTimeUtc($game)) "same version is a no-op $from"
     }
-    Put-File $game $old.Replace("3.4.0","3.4.99")
+    Put-File $game $old.Replace("3.4.1","3.4.99")
     $newer=Fingerprint $game
     Confirm-Auto ((Run-Sync) -eq 'current' -and (Fingerprint $game) -eq $newer) 'no downgrade'
     Put-File $game $old
@@ -139,7 +139,7 @@ function Wait-Key {throw 'No prompts allowed'}
     Expect-Failure {Run-Sync} 'unfinished setup'
     Put-File $state $stateText
     Expect-Failure {Run-Sync '3.3.0'} 'stale version after elevation'
-    Expect-Failure {Run-Sync '3.4.0' ('B'*64)} 'changed settings after elevation'
+    Expect-Failure {Run-Sync '3.4.1' ('B'*64)} 'changed settings after elevation'
     foreach ($name in 'game.json','game.json.pending','game.json.snapshot','game-off.flag','worker') {
         $path=Join-Path $install $name
         Put-File $path 'busy'
@@ -222,6 +222,37 @@ function Receive-BoostUpdateFile([string]$Url,[string]$Destination,[long]$Limit)
     Expect-Failure {Read-Update $localInstall} 'session interrupted after offline preview'
     Expect-Failure {Read-Update $onlineInstall} 'session interrupted after online preview'
     [IO.File]::Delete($pending)
+    # A read-only staging lock reproduces an actual Windows access denial.
+    # Never modify the ACL of a real directory or touch the current user's data.
+    $readonly=Join-Path $work 'readonly'
+    $userDir=Join-Path $work 'userdata'
+    [void][IO.Directory]::CreateDirectory($readonly)
+    $denied=Join-Path $readonly '.boost-update.lock'
+    Put-File $denied 'keep'
+    $redirect=$onlineInstall.Clone()
+    $redirect.Destination=$readonly
+    $redirect.UserDestination=$userDir
+    $config=Join-Path $current 'PLAYSIN-BOOST-update-source.json'
+    $override=Join-Path $userDir 'PLAYSIN-BOOST-update-source.json'
+    try {
+        [IO.File]::SetAttributes($denied,[IO.FileAttributes]::ReadOnly)
+        Put-File $config '{"ManifestUrl":"https://example.invalid/custom.json"}'
+        Expect-Failure {Read-Update $redirect} 'custom source must not be relocated'
+        Confirm-Auto (!(Test-Path -LiteralPath $userDir)) 'no fallback on custom source'
+        [IO.File]::Delete($config)
+        [void][IO.Directory]::CreateDirectory($userDir)
+        Put-File $override '{"ManifestUrl":"https://example.invalid/user.json"}'
+        Expect-Failure {Read-Update $redirect} 'no switch to user directory with override'
+        [IO.File]::Delete($override)
+        $moved=Read-Update $redirect
+        $userExe=Join-Path $userDir ('PLAYSIN BOOST '+$v+'\playsin boost.exe')
+        Confirm-Auto ($moved.Executable -ceq $userExe -and $moved.Sha256 -ieq (Fingerprint $userExe)) 'fallback staged and validated'
+        Confirm-Auto ((Read-Update $redirect).Executable -ceq $userExe) 'fallback can resume after interruption'
+        $myFile=Join-Path (Split-Path -Parent $userExe) 'personal.txt'
+        Put-File $myFile 'unchanged'
+        Expect-Failure {Read-Update $redirect} 'preserve changed folder in fallback'
+        Confirm-Auto ([IO.File]::ReadAllText($myFile) -ceq 'unchanged' -and [IO.File]::ReadAllText($denied) -ceq 'keep') 'both paths preserved'
+    } finally {[IO.File]::SetAttributes($denied,[IO.FileAttributes]::Normal)}
     $installed=Read-Update $onlineInstall
     Confirm-Auto ((Fingerprint $installed.Executable) -ceq (Fingerprint (Join-Path $root 'playsin boost.exe'))) 'online package contains the shipped executable'
     $second=Read-Update $localInstall

@@ -11,6 +11,7 @@ using System.Web.Script.Serialization;
 internal static class Program
 {
     internal static string Version;
+    internal static string Data;
     private static Assembly image;
     private static int checks;
     internal static string Text(string name)
@@ -53,6 +54,7 @@ internal static class Program
     private static void TestDelivery(string archive,string work)
     {
         string app=Path.Combine(work,"old");
+        Data=Path.Combine(work,"userdata");
         string system=Path.Combine(work,"uninstalled");
         Directory.CreateDirectory(app);
         Check(BoostUpdates.Destination(app)==app,"standalone destination");
@@ -66,11 +68,41 @@ internal static class Program
         Check(AssemblyName.GetAssemblyName(installed).Version.ToString(3)==Version,"native controller verified downloaded EXE");
         Check(!Directory.Exists(system)&&File.ReadAllText(Path.Combine(app,"BOOST-PACKAGE.json"))=="test","no worker installation or old folder overwrite");
         Check(BoostUpdates.Install(app,system,"3.4.0",plan)==installed,"interrupted restart can be resumed");
+        Check(!Directory.Exists(Data),"writable installation needs no user fallback");
+        string standalone=Path.Combine(work,"readonly");
+        Directory.CreateDirectory(standalone);
+        string readOnlyLock=Path.Combine(standalone,".boost-update.lock");
+        File.WriteAllText(readOnlyLock,"keep");
+        try
+        {
+            File.SetAttributes(readOnlyLock,FileAttributes.ReadOnly);
+            var localPlan=BoostUpdates.Check(standalone,system,"3.4.1",archive);
+            string moved=BoostUpdates.Install(standalone,system,"3.4.1",localPlan);
+            Check(moved==Path.Combine(Data,"versions","PLAYSIN BOOST "+Version,"playsin boost.exe"),"user folder destination");
+            Check(AssemblyName.GetAssemblyName(moved).Version.ToString(3)==Version&&File.ReadAllText(readOnlyLock)=="keep","fallback verified and old files preserved");
+        }
+        finally{File.SetAttributes(readOnlyLock,FileAttributes.Normal);}
         string original=Path.Combine(app,"playsin boost.exe");
         Check(BoostUpdates.PointsToCurrent(original,"",original),"existing shortcut");
         Check(BoostUpdates.PointsToCurrent(Path.Combine(app,"PLAYSIN BOOST 3.0.bat"),"",original),"legacy shortcut");
         Check(!BoostUpdates.PointsToCurrent(installed,"",original)&&!BoostUpdates.PointsToCurrent(original,"custom",original),"preserve other shortcuts");
     }
+    private static void TestFirstUpdater(string baseline,string archive,string work)
+    {
+        var old=Assembly.Load(File.ReadAllBytes(baseline));
+        string version=old.GetName().Version.ToString(3);
+        string app=Path.Combine(work,"first-client"),system=Path.Combine(work,"no-worker");
+        Directory.CreateDirectory(app);
+        var updater=old.GetType("BoostUpdates",true);
+        const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Static;
+        var plan=updater.GetMethod("Check",flags).Invoke(null,new object[]{app,system,version,archive});
+        Check(version=="3.4.1"&&plan!=null,"original 3.4.1 updater accepts current ZIP");
+        string file=(string)updater.GetMethod("Install",flags).Invoke(null,new object[]{app,system,version,plan});
+        Check(file==Path.Combine(app,"PLAYSIN BOOST "+Version,"playsin boost.exe")&&
+            AssemblyName.GetAssemblyName(file).Version.ToString(3)==Version,"original GUI updater staged the current app");
+        Check(!Directory.Exists(system),"staging from 3.4.1 creates no worker");
+    }
+
     private static void TestWorkerHost(string work)
     {
         string source=Text("module-update.ps1");
@@ -111,6 +143,7 @@ internal static class Program
             TestStates();
             TestWorkerHost(folder);
             TestDelivery(args[1],folder);
+            TestFirstUpdater(args[2],args[1],folder);
             Check(!BoostUpdates.AcceptRestart(new[]{own,BoostUpdates.RestartCommand,"invalid","invalid"}),"invalid hand-off");
             using(var child=Process.Start(new ProcessStartInfo(own,"--parent"){UseShellExecute=false,CreateNoWindow=true}))
                 Check(child.WaitForExit(25000)&&child.ExitCode==0,"old process acknowledged new instance");

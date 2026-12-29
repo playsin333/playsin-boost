@@ -17,6 +17,10 @@ def main():
     archive=ROOT/f'releases/v{version}/PLAYSIN-BOOST-{version}.zip'
     assert sha(archive.read_bytes())==manifest['Sha256'],'Archive hash'
     assert manifest['ArchiveUrl']==f'https://raw.githubusercontent.com/playsin333/playsin-boost/main/releases/v{version}/PLAYSIN-BOOST-{version}.zip'
+    readme=(ROOT/'README.md').read_text(encoding='utf-8')
+    assert f'<sub>{version} ·' in readme and f'## Приложение {version}\n' in readme,'README version'
+    assert f'/releases/v{version}/{archive.name}' in readme,'README download'
+    assert f'>{version} · Windows' in (ROOT/'assets/download.svg').read_text(encoding='utf-8'),'Download button version'
     with zipfile.ZipFile(archive) as z:
         assert z.testzip() is None
         prefix=f'PLAYSIN BOOST {version}/'

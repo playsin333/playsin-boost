@@ -71,7 +71,7 @@ $BR = @{
 # @brand-end
 
 # PLAYSIN BOOST 3.0 · playsin333
-$P3Version   = '3.4.1'
+$P3Version   = '3.4.2'
 $P3Root      = Join-Path $env:SystemDrive $BR.Tag
 $OtherRoot   = Join-Path $env:SystemDrive $BR.Other
 $Desktop     = [Environment]::GetFolderPath('Desktop')
@@ -8030,7 +8030,10 @@ function Receive-BoostUpdateFile([string]$Url, [string]$Destination, [long]$Limi
 }
 function Get-BoostUpdateSource {
     # An existing per-installation override remains supported; the bundled source travels with updates.
-    foreach ($file in @((Join-Path (Split-Path -Parent $PackDir) 'PLAYSIN-BOOST-update-source.json'), (Join-Path $PackDir 'PLAYSIN-BOOST-update-source.json'))) {
+    foreach ($folder in @((Split-Path -Parent $PackDir), $PackDir)) {
+        # A standalone EXE or an extracted bundle can sit at a drive root.
+        if ([string]::IsNullOrWhiteSpace($folder)) {continue}
+        $file = Join-Path $folder 'PLAYSIN-BOOST-update-source.json'
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
         $url = [string](Read-Json $file).ManifestUrl
         $uri = $null
