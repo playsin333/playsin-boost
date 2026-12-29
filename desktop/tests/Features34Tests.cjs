@@ -61,7 +61,11 @@ const fs=require('node:fs'),path=require('node:path');
       case 'findGames':
        if(++searchCount===1){activeSearch=msg.id;return}
        return done({items,issues:1,folders:7,limited:false,unrecognized:[{title:'Other game',path:'D:\\Steam\\common\\Other game',source:'Steam'}]});
-      case 'pickFolder':return done(null);
+      case 'pickFolder':
+       // The native picker is modal. Keep it open until the test cancels it,
+       // so returning to the library cannot replace the field during fill().
+       window.cancelFolder=()=>{delete window.cancelFolder;emit({id:msg.id,result:null})};
+       return;
       case 'cancelFind':if(activeSearch){emit({id:activeSearch,result:null});activeSearch=null}return done(true);
       case 'addFound':library.paths.push(msg.path);return done({path:msg.path,library});
       case 'apply':
@@ -109,9 +113,11 @@ const fs=require('node:fs'),path=require('node:path');
   if(process.env.BOOST_SCREENS)await page.setViewportSize({width:1280,height:1040});
   await shot('search');await fit('search');
   await page.locator('[data-detail=unrecognized] summary').click();await click('folder-0');
+  await page.evaluate(()=>window.cancelFolder());
   check((await calls('pickFolder'))[0].path.endsWith('Other game')&&!(await calls('addFound')).length,'manual folder selection can be cancelled without saving a game');
   await page.fill('#filter-found','E:\\Steam');
-  check(await page.locator('#found-list .game-row').count()===1,'filter matching EXE by library path');
+  const filtered=await page.locator('#found-list .game-row').evaluateAll(rows=>rows.map(row=>row.dataset.local));
+  check(filtered.length===1&&filtered[0]==='found-1','filter matching EXE by library path '+JSON.stringify(filtered));
   await click('found-1');await page.waitForSelector('#local-fps');
   check((await calls('addFound'))[0].path.startsWith('E:')&&!await button('skip-next').count(),'selected path only, no automatic profile');
   const toggle=key=>page.locator('[data-auto="'+key+'"]').evaluate(el=>el.click());
