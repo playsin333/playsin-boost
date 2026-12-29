@@ -57,7 +57,8 @@ internal static class Power33Tests
         var p = new Fake();
         string key = First.ToString("D");
         var t = Power33.Read(p, "boost", key);
-        Check(t.value == 2 && t.scope == key && t.id == "boost" && t.detail.Contains("Example"), "read by GUID");
+        Check(t.value == 2 && t.scope == key && t.id == "boost" && t.detail.Contains("Example") &&
+              t.detail.Contains(key.Substring(0,8)), "show scheme name and identifier");
         Check(Power33.Read(p, "boost", Guid.NewGuid().ToString()).value == null, "deleted plan");
         Check(Power33.Read(p, "unknown", key).value == null, "setting missing");
         Check(Power33.Read(p, "epp", "").value == null, "empty plan");
@@ -68,6 +69,7 @@ internal static class Power33Tests
         Refused(()=>Power33.Set(p, "boost", key, 2, 7, false), "unknown mode");
         Refused(()=>Power33.Set(p, "boost", key, 4, 1, false), "stale value");
         Refused(()=>Power33.Set(p, "minCpu", key, 5, 81, false), "above AC maximum");
+        Refused(()=>Power33.Set(p, "minCpu", key, 5, 100, true), "old minimum now above AC maximum on restore");
         Refused(()=>Power33.Set(p, "epp", key, 50, 51, false), "unsupported step");
         Refused(()=>Power33.Set(p, "epp", key, 50, 101, false), "above 100");
         Refused(()=>Power33.Set(p, "epp", key, 50, -1, false), "negative");
@@ -86,10 +88,18 @@ internal static class Power33Tests
         p.ignore = false;
         p.noRefresh = true;
         Refused(()=>Power33.Set(p,"epp",key,50,75,false), "refresh failure");
+        int persisted = p.writes;
+        Refused(()=>Power33.Set(p,"epp",key,75,75,true), "pending restore retries activation");
         p.noRefresh = false;
+        Power33.Set(p,"epp",key,75,75,true);
+        Check(p.writes==persisted && p.refreshes==2, "reactivate without rewriting persisted index");
+        p.active=Second;
+        Power33.Set(p,"epp",key,75,75,true);
+        Check(p.writes==persisted && p.refreshes==2 && p.active==Second, "no activation of inactive plan on retry");
+        p.active=First;
         p.switchPlan = true;
         Power33.Set(p,"epp",key,75,50,true);
-        Check(p.state[Power33.Epp] == 50 && p.refreshes == 1 && p.active == Second, "leave newly active scheme alone");
+        Check(p.state[Power33.Epp] == 50 && p.refreshes == 2 && p.active == Second, "leave newly active scheme alone");
         p.state[Power33.Boost] = 77;
         Check(Power33.Read(p, "boost",key).value == null, "unrestorable existing mode");
         if(args.Contains("--read-only"))

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 internal sealed class PackStatus
@@ -76,6 +77,8 @@ internal sealed class GamePreferences
     // null inherits the module's list. Older profiles have no such field.
     public string[] closePrograms {get;set;}
     public bool eco {get;set;}
+    public bool keepBrowsers {get;set;}
+    public AutoSkip skip {get;set;}
     internal string Describe()
     {
         if(!enabled)return "Автоматический режим выключен";
@@ -83,11 +86,20 @@ internal sealed class GamePreferences
         if(power)parts.Add("питание");
         if(downloads)parts.Add("ограничение загрузок");
         if(close)parts.Add(closePrograms==null?"общий список закрытия":"попросить закрыться "+String.Join(", ",closePrograms));
-        if(eco)parts.Add("EcoQoS для фоновых программ");
+        if(eco)parts.Add(keepBrowsers?"EcoQoS без браузеров":"EcoQoS для фоновых программ");
         return "Автоматический режим включён · "+(parts.Count==0?"только отслеживание":String.Join(", ",parts));
     }
 }
 
+internal sealed class GameSessionSummary
+{
+    public bool partial {get;set;}
+    public string note {get;set;}
+    public string[] skipped {get;set;}
+    public Dictionary<string,string> actions {get;set;}
+    public Dictionary<string,string> returned {get;set;}
+    public Dictionary<string,string> issues {get;set;}
+}
 internal sealed class Change
 {
     public long at {get;set;}
@@ -100,6 +112,7 @@ internal sealed class Change
     public string stage {get;set;}
     public long? durationSeconds {get;set;}
     public Change[] events {get;set;}
+    public GameSessionSummary summary {get;set;}
 }
 internal sealed class ChangeList
 {
@@ -127,8 +140,36 @@ internal sealed class GameLibrary
     }
     private T Read<T>(string file)
     {
-        if(new FileInfo(file).Length>2*1024*1024)throw new InvalidDataException("Слишком большой файл "+Path.GetFileName(file));
-        return json.Deserialize<T>(File.ReadAllText(file));
+        return json.Deserialize<T>(ReadSnapshotText(file));
+    }
+    internal static string ReadSnapshotText(string file)
+    {
+        // A reader should keep its old snapshot without blocking atomic publication.
+        using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))
+        {
+            if(stream.Length>2*1024*1024)throw new InvalidDataException("Слишком большой файл "+Path.GetFileName(file));
+            using(var reader=new StreamReader(stream,Encoding.UTF8))return reader.ReadToEnd();
+        }
+    }
+    internal static void ReplaceSnapshot(string tmp,string file,string previous,Action<int> wait)
+    {
+        var original=new FileInfo(file);
+        long length=original.Length;
+        DateTime changed=original.LastWriteTimeUtc;
+        for(int attempt=0;;attempt++)
+        {
+            try {File.Replace(tmp,file,previous);return;}
+            catch(IOException ex)
+            {
+                // Brief sharing/lock conflicts on the main file or its .bak.
+                // Never fall back to deleting the backup or a non-atomic copy.
+                int code=ex.HResult&0xffff;
+                if(attempt>=3||(code!=32&&code!=33&&code!=1175))throw;
+                wait(20<<attempt);
+                var now=new FileInfo(file);
+                if(!File.Exists(tmp)||!now.Exists||now.Length!=length||now.LastWriteTimeUtc!=changed)throw;
+            }
+        }
     }
     internal static void WriteAtomic(string file,string content,string previous=null)
     {
@@ -137,7 +178,7 @@ internal sealed class GameLibrary
         try
         {
             File.WriteAllText(tmp,content,new UTF8Encoding(false));
-            if(File.Exists(file))File.Replace(tmp,file,previous??file+".bak");
+            if(File.Exists(file))ReplaceSnapshot(tmp,file,previous??file+".bak",Thread.Sleep);
             else File.Move(tmp,file);
         }
         finally {if(File.Exists(tmp))File.Delete(tmp);}
@@ -170,11 +211,62 @@ internal sealed class GameLibrary
     }
     internal AutoGameProfile[] AutoProfiles()
     {
-        var settings=Settings();
-        return Paths().Where(p=>settings.ContainsKey(p)&&settings[p].enabled).Select(p=>new AutoGameProfile{
+        return AutoProfiles(Paths(),Settings());
+    }
+    private static AutoGameProfile[] AutoProfiles(string[] paths,Dictionary<string,GamePreferences> settings)
+    {
+        return paths.Where(p=>settings.ContainsKey(p)&&settings[p].enabled).Select(p=>new AutoGameProfile{
             Path=p,Power=settings[p].power,Downloads=settings[p].downloads,Close=settings[p].close,
-            ClosePrograms=settings[p].closePrograms,Eco=settings[p].eco
+            ClosePrograms=settings[p].closePrograms,Eco=settings[p].eco,KeepBrowsers=settings[p].keepBrowsers,Skip=settings[p].skip
         }).ToArray();
+    }
+    internal void SetSkipNext(string path,bool enabled,long requestedAt)
+    {
+        if(requestedAt<=0)throw new ArgumentOutOfRangeException("requestedAt");
+        Directory.CreateDirectory(folder);
+        using(var gate=new FileStream(library+".lock",FileMode.OpenOrCreate,FileAccess.Write,FileShare.None))
+        {
+            var map=Settings();
+            GamePreferences game;
+            if(!Paths().Contains(path,comparer)||!map.TryGetValue(path,out game)||!game.enabled)
+                throw new InvalidDataException("Сначала сохрани включённый автопрофиль игры.");
+            var current=game.skip;
+            if(enabled==(current!=null&&current.after>0))return;
+            var active=current==null?null:current.active;
+            game.skip=enabled||active!=null?new AutoSkip{after=enabled?requestedAt:0,active=active}:null;
+            WriteAtomic(preferences,json.Serialize(map));
+        }
+    }
+    // The common case does no file I/O. Only publish confirmed transitions,
+    // with the same lock used by profile edits, relocation and removal.
+    internal AutoGameProfile[] ObserveSkips(AutoGameProfile[] profiles,GameProcessScan scan)
+    {
+        Dictionary<string,AutoSkip> changes=null;
+        foreach(var profile in profiles)
+        {
+            if(profile.Skip==null)continue;
+            var next=profile.Skip.Observe(profile.Path,scan);
+            if(ReferenceEquals(next,profile.Skip))continue;
+            if(changes==null)changes=new Dictionary<string,AutoSkip>(comparer);
+            changes.Add(profile.Path,next);
+        }
+        if(changes==null)return profiles;
+        using(var gate=new FileStream(library+".lock",FileMode.OpenOrCreate,FileAccess.Write,FileShare.None))
+        {
+            var paths=Paths();
+            var map=Settings();
+            foreach(var profile in profiles)
+            {
+                AutoSkip next;
+                if(!changes.TryGetValue(profile.Path,out next))continue;
+                GamePreferences saved;
+                if(!paths.Contains(profile.Path,comparer)||!map.TryGetValue(profile.Path,out saved)||!saved.enabled||!profile.Skip.Same(saved.skip))
+                    throw new InvalidOperationException("Параметры автопрофиля изменились. Повторяем проверку.");
+                saved.skip=next;
+            }
+            WriteAtomic(preferences,json.Serialize(map));
+            return AutoProfiles(paths,map);
+        }
     }
     internal string[] AutomaticPaths()
     {
@@ -198,17 +290,19 @@ internal sealed class GameLibrary
         string warning;
         var paths=VisiblePaths(out warning);
         var automatic=new string[0];
+        var skipNext=new string[0];
         if(warning.Length==0)
         {
             try
             {
                 var map=Settings();
                 automatic=paths.Where(p=>map.ContainsKey(p)&&map[p].enabled).ToArray();
+                skipNext=automatic.Where(p=>map[p].skip!=null&&map[p].skip.after>0).ToArray();
             }
             catch(Exception ex){warning="Не удалось прочитать автопрофили. Проверь profiles.json. "+ex.Message;}
         }
         warning=String.Join("\n",new[]{warning,backupWarning,historyWarning}.Where(w=>w.Length>0));
-        return new {paths,automatic,pack,packStatus,warning};
+        return new {paths,automatic,skipNext,pack,packStatus,warning};
     }
     internal void Set(string path,GamePreferences value)
     {
@@ -217,6 +311,8 @@ internal sealed class GameLibrary
         {
             if(!Paths().Contains(path,comparer))throw new InvalidDataException("Игра отсутствует в библиотеке.");
             var map=Settings();
+            GamePreferences old;
+            value.skip=value.enabled&&map.TryGetValue(path,out old)?old.skip:null;
             map[path]=value;
             WriteAtomic(preferences,json.Serialize(map));
         }
@@ -244,7 +340,7 @@ internal sealed class GameLibrary
                 if(map.TryGetValue(oldPath,out saved))
                 {
                     map.Remove(oldPath);
-                    if(newPath!=null){saved.enabled=false;map[newPath]=saved;}
+                    if(newPath!=null){saved.enabled=false;saved.skip=null;map[newPath]=saved;}
                 }
             }
             else if(newPath!=null){paths.Add(newPath);map.Remove(newPath);}
@@ -331,13 +427,21 @@ internal sealed class GameLibrary
         {
             var events=pair.Value.OrderBy(e=>e.at).ToArray();
             var end=events.LastOrDefault(e=>e.stage=="end"&&e.category=="game")??events.LastOrDefault(e=>e.stage=="end");
-            if(end==null){plain.AddRange(events);continue;}
+            if(end==null)
+            {
+                if(events.Length==1){plain.Add(events[0]);continue;}
+                var latest=events.Last();
+                plain.Add(new Change{sessionId=pair.Key.ToString("N"),stage=latest.stage,category="mode",at=latest.at,
+                    title=latest.title,detail=latest.detail,game=events.Select(e=>e.game).LastOrDefault(p=>!String.IsNullOrEmpty(p)),
+                    outcome=events.Any(e=>e.outcome=="error")?"error":latest.outcome,events=events});
+                continue;
+            }
             var start=events.FirstOrDefault(e=>e.stage=="start");
             long? duration=end.durationSeconds;
             if(!duration.HasValue&&start!=null&&end.at>=start.at)duration=(end.at-start.at)/1000;
             plain.Add(new Change{sessionId=pair.Key.ToString("N"),stage="end",category="mode",at=end.at,
                 title=end.title,detail=end.detail,game=String.IsNullOrEmpty(end.game)&&start!=null?start.game:end.game,
-                outcome=events.Any(e=>e.outcome=="error")?"error":end.outcome,durationSeconds=duration,events=events});
+                outcome=events.Any(e=>e.outcome=="error")?"error":end.outcome,durationSeconds=duration,events=events,summary=end.summary});
         }
         return plain.OrderByDescending(c=>c.at).ToArray();
     }

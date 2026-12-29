@@ -15,6 +15,10 @@ function Section {}
 function Apply-Reg($Title,$Values) { $script:Specs += $Values }
 Invoke-SystemTweaks @{IsWin11=$true} 'Strong' @{System=$true} @{}
 Check (-not (($script:Specs -join '|') -match 'GlobalTimerResolution|Ntfs|PagingFiles|UserPreferencesMask|KeyboardSpeed')) 'base system execution cannot touch split settings'
+$script:Specs=@()
+Invoke-SystemTweaks @{} 'Strong' @{} @{LegacySystem=$true;GameProfiles=@()}
+$mmcss=@($script:Specs | Where-Object { $_ -like "$MM\*" -or $_ -like "$MM|*" })
+Check (($mmcss -join ',') -eq "$MM|SystemResponsiveness|DWord|10,$MM\Tasks\Games|Priority|DWord|6,$MM\Tasks\Games|Scheduling Category|String|High") 'explicit system tuning writes only the three active MMCSS settings'
 $script:Specs=@();Invoke-GlobalTimerTweaks @{IsWin11=$true} 'Strong' @{} @{}
 Check ($script:Specs.Count -eq 1 -and $script:Specs[0] -match 'GlobalTimerResolutionRequests') 'global timer has isolated implementation'
 $script:Specs=@();Invoke-GlobalTimerTweaks @{IsWin11=$false} 'Strong' @{} @{}
@@ -50,6 +54,14 @@ $item=[pscustomobject]@{Path='HKCU\Fake';Name='NewValue';NewKind='DWord';NewValu
 $script:Registry['HKCU\Fake|NewValue']=[pscustomobject]@{Kind='DWord';Value=1}
 Undo-Registry @{Items=@($item)}
 Check (-not $script:Registry.ContainsKey('HKCU\Fake|NewValue')) 'rollback removes values that did not exist originally'
+$legacyPath = "$MM\Tasks\Games"
+$legacyItems = @(
+    @{ Path=$legacyPath; Name='GPU Priority'; Kind='DWord'; Value=3; NewKind='DWord'; NewValue=8; Existed=$true; Note='legacy MMCSS' },
+    @{ Path=$legacyPath; Name='SFIO Priority'; NewKind='String'; NewValue='High'; Existed=$false; Note='legacy MMCSS' }
+)
+foreach ($legacy in $legacyItems) { Set-RawReg $legacy.Path $legacy.Name $legacy.NewKind $legacy.NewValue }
+Undo-Registry @{Items=$legacyItems}
+Check ((Get-RegValue $legacyPath 'GPU Priority').Value -eq 3 -and $null -eq (Get-RegValue $legacyPath 'SFIO Priority')) 'old MMCSS backups still restore originals and original absence'
 function Power-Case($Active,$Fail) {
     $script:PowerActive=$Active;$script:PowerFail=$Fail;$script:Calls=@();$script:Schemes=@{boost=1;game=1;old=1;user=1};$script:Errors=0
     function Get-ActiveScheme {return $script:PowerActive}
@@ -112,5 +124,11 @@ Update-InstalledTools
 Check (@($toolNames | Where-Object {[IO.File]::ReadAllText((Join-Path $P3Root $_)) -ne 'new'}).Count -eq 0) 'helper update replaces all installed tools'
 Check ($stateBefore -ceq [IO.File]::ReadAllText($StateFile)) 'helper update leaves original state file byte-for-byte intact'
 Check ($null -eq $script:BoostLock) 'helper update releases operation lock on success and failure'
+$GameFile=Join-Path $P3Root 'game.json'
+Write-JsonAtomic $GameFile @{Phase='ready'}
+function Install-Nested { $script:unexpectedInstall=$true; return $true }
+$script:unexpectedInstall=$false
+$failed=$false;try {Update-InstalledTools} catch {$failed=$true}
+Check ($failed -and !$script:unexpectedInstall -and !$script:BoostLock) 'interrupted game recovery blocks script refresh even when no worker holds a lock'
 
 return $script:RegressionChecks

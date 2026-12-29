@@ -42,14 +42,17 @@ try {
     Check ((Get-SingleGameGpu $game) -eq 2) 'preference applied only to selected path'
     Save-SingleGameValue $game GPU '' 2 1 $false
     $script:profiles[$game].Value += 'AutoHDREnable=1;'
-    Save-SingleGameValue $game GPU '' 1 0 $true
+    $caught=$false
+    try { Save-SingleGameValue $game GPU '' 1 0 $true } catch { $caught=$true }
+    Check ($caught -and (Get-SingleGameGpu $game) -eq 1) 'changed original GPU value needs a new confirmation'
+    Save-SingleGameValue $game GPU '' 1 -1 $true
     Check ($script:profiles[$game].Value -ceq 'AutoHDREnable=1;' -and (Get-SingleGameGpu $other) -eq 1) 'restore keeps other graphics fields and independent games'
     $caught=$false
     try { Save-SingleGameValue $game GPU '' 2 1 $false } catch { $caught=$true }
     Check ($caught -and (Get-SingleGameGpu $game) -eq -1) 'stale selection leaves profile untouched'
     Save-SingleGameValue $game FPS $work 75 120 $false
     Check ([P3Graphics]::Value -eq 120 -and [P3Graphics]::Name -ceq [IO.Path]::GetFileName($game)) 'RTSS uses named profile'
-    Save-SingleGameValue $game FPS $work 120 0 $true
+    Save-SingleGameValue $game FPS $work 120 75 $true
     Check ([P3Graphics]::Value -eq 75) 'RTSS restores its first limit'
     function Get-RtssDirectory { return $null }
     function Read-Line { return $game }

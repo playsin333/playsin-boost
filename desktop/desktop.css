@@ -195,6 +195,9 @@ input[aria-invalid=true] {outline:2px dashed #eee}
 .finding .badge,.timeline .badge {justify-self:start}
 .finding strong {font:14px/1.45 var(--mono);text-align:right}
 .timeline {padding-block:4px}
+.return-paths .row {flex-wrap:wrap}
+.return-paths .linkrow>.icon {color:var(--muted)}
+.return-paths+.tabs {margin-top:22px}
 .timeline article {grid-template-columns:148px minmax(0,1fr)}
 .timeline article:last-child {border:none}
 .timeline time {display:block;color:#ababab;font:13px var(--mono);margin-bottom:8px}
@@ -208,6 +211,13 @@ details .row {padding:12px 0}
 .article h2:first-child {margin-top:0}
 .article p {line-height:1.65}
 .notices {white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 var(--mono);margin-top:20px}
+#support-report .notices {user-select:text;cursor:text}
+#support-report>.section {margin-top:18px}
+#found-list.panel {margin-top:12px}
+#found-list {max-height:47vh;overflow-y:auto;overscroll-behavior:contain}
+.headline>.actions {flex:0 1 auto;margin:0}
+.notice.warn:has(.actions) {flex-wrap:wrap}
+.notice.warn:has(.actions)>span {flex:1 1 270px;min-width:0}
 .enter {animation:appear .24s cubic-bezier(.2,.7,.2,1) both}
 @keyframes appear {from{opacity:.55;transform:translateY(7px)} to{opacity:1;transform:none}}
 @keyframes meteor {0%,15%,100%{opacity:0}4%{opacity:.8}14%{opacity:0;transform:translate(-130px,75px) rotate(-30deg)}}

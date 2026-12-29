@@ -19,19 +19,28 @@ try {
         (Join-Path $desktop 'InstalledGameMode.cs'),
         (Join-Path $desktop 'AutomaticMode.cs')
     )
-    foreach ($suite in @('GameModeTests', 'LibraryTests','ReliabilityTests')) {
+    foreach ($suite in @('GameModeTests', 'LibraryTests','ReliabilityTests','Features34Tests')) {
         $binary = Join-Path $work ($suite + '.exe')
         $sources = @(('/out:' + $binary)) + $common + @((Join-Path $PSScriptRoot ($suite + '.cs')))
         if ($suite -ne 'GameModeTests') {
             $sources += @(
                 '/r:System.Management.dll', '/r:System.Windows.Forms.dll',
                 (Join-Path $desktop 'Library.cs'),
-                (Join-Path $desktop 'Diagnostics.cs')
+                (Join-Path $desktop 'Diagnostics.cs'),
+                (Join-Path $desktop 'ModuleReadiness.cs'),
+                (Join-Path $desktop 'Power33.cs'),
+                (Join-Path $desktop 'TuneItem.cs'),
+                (Join-Path $desktop 'TuneJournal.cs'),
+                (Join-Path $desktop 'Graphics33.cs')
             )
         }
         if ($suite -eq 'LibraryTests') {
             $sources += '/define:WITH_PULSE'
             $sources += Join-Path $desktop 'Pulse.cs'
+        }
+        if ($suite -eq 'Features34Tests') {
+            $sources += Join-Path $desktop 'GameDiscovery.cs'
+            $sources += Join-Path $desktop 'SupportReport.cs'
         }
         try {
             & $compiler @sources

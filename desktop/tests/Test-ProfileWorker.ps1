@@ -87,7 +87,9 @@ try {
     [IO.File]::WriteAllText($game,'fixture')
     $r=Invoke-TestWorker
     Assert-Worker ($r.fpsBackup -and !$r.gpuBackup -and $r.gpu -eq -1) 'same filename shares only FPS'
-    $r=Invoke-TestWorker restore FPS 165
+    $reason=Invoke-TestWorker restore FPS 165 75 -ExpectError
+    Assert-Worker ($reason -and $fixture.Fps -eq 165) 'stale restore preview cannot replace the shared FPS limit'
+    $r=Invoke-TestWorker restore FPS 165 144
     Assert-Worker ($r.fps -eq 144 -and !$r.fpsBackup) 'FPS restored through shared profile'
     $game=$original
     $profiles=Join-Path $base 'PLAYSIN333\GameProfiles'
@@ -101,7 +103,9 @@ try {
     [IO.File]::Delete($game)
     $r=Invoke-TestWorker
     Assert-Worker ($r.missing -and $r.gpuBackup -and !$r.gpuRestore.at -and $r.fpsNote) 'legacy GPU backup without date or EXE'
-    $r=Invoke-TestWorker restore GPU 1
+    $reason=Invoke-TestWorker restore GPU 1 0 -ExpectError
+    Assert-Worker ($reason -and [IO.File]::Exists($backup) -and $fixture.Registry[$game].Value -eq 'Other=1;GpuPreference=1;') 'different GPU backup after preview leaves the profile and file intact'
+    $r=Invoke-TestWorker restore GPU 1 -1
     Assert-Worker ($r.gpu -eq -1 -and !$r.gpuBackup -and $fixture.Registry[$game].Value -eq 'Other=1;') 'restore GPU without removing other tokens'
     $fixture.Rtss=$null
     $game=Join-Path $base 'other\Game.exe'
@@ -109,7 +113,7 @@ try {
     Assert-Worker (!$r.missing -and $r.fpsNote -and $null -eq $r.fps -and $r.gpu -eq -1) 'RTSS absent'
     $r=Invoke-TestWorker save GPU -1 0
     Assert-Worker ($r.fpsNote -and $null -eq $r.fps -and $r.gpu -eq 0 -and $r.gpuBackup) 'GPU save survives absent RTSS'
-    $r=Invoke-TestWorker restore GPU 0
+    $r=Invoke-TestWorker restore GPU 0 -1
     Assert-Worker ($r.fpsNote -and $r.gpu -eq -1 -and !$fixture.Registry.ContainsKey($game)) 'GPU restore survives absent RTSS'
     $fixture.Rtss=Join-Path $base 'RTSS'
     $fixture.Registry[$game]=@{Kind='String';Value='GpuPreference=unknown;'}

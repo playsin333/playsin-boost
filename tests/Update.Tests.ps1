@@ -177,6 +177,19 @@ try {
     New-UpdateFlow 'local-offline-fallback';$script:NetworkFails=$true
     Check ((Show-PackUpdater) -and $script:Asks -eq 2 -and $script:Launches -eq 1) 'offline source still allows explicit local ZIP installation'
     $script:NetworkFails=$false
+    New-UpdateFlow 'pending-session'
+    $GameFile=Join-Path $PackDir 'game.json'
+    Write-JsonAtomic $GameFile @{Phase='ready'}
+    Check (-not (Show-PackUpdater -LocalOnly) -and $script:Launches -eq 0 -and $script:Asks -eq 0) 'finish recovery before choosing local update'
+    Check (-not (Show-PackUpdater) -and $script:Launches -eq 0 -and $script:Downloads -eq 0) 'finish recovery before checking the update channel'
+    Remove-Item -LiteralPath $GameFile
+    foreach ($suffix in '.pending','.snapshot') {
+        Write-JsonAtomic ($GameFile+$suffix) @{SessionId='interrupted'}
+        Check (-not (Show-PackUpdater -LocalOnly) -and $script:Launches -eq 0 -and $script:Asks -eq 0) ('orphan blocks update '+$suffix)
+        Remove-Item -LiteralPath ($GameFile+$suffix)
+    }
+    function Select-BoostUpdateArchive {Write-JsonAtomic $GameFile @{Phase='starting'};return $valid}
+    Check (-not (Show-PackUpdater -LocalOnly) -and $script:Launches -eq 0 -and $script:Asks -eq 1) 'game started while selecting ZIP blocks installation'
     Write-Host ('SUCCESS: '+$script:UpdateChecks+' focused checks. Network and launches were not performed.')
 } finally {
     $env:P3_NOMAIN=$oldEnv[0];$env:P3_SELF=$oldEnv[1];$env:SystemDrive=$oldEnv[2];$env:ProgramData=$oldEnv[3]

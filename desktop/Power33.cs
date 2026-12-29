@@ -75,6 +75,25 @@ internal static class Power33
             throw new InvalidDataException("Не определена схема питания.");
         return id;
     }
+    internal static string SchemeLabel(string scope)
+    {
+        var scheme = Scheme(scope);
+        try { return SchemeLabel(new Native(), scheme); }
+        catch(Exception) { return scheme.ToString("D"); }
+    }
+    internal static bool SchemeAvailable(string scope)
+    {
+        Guid scheme;
+        if(!Guid.TryParseExact(scope,"D",out scheme)||scheme==Guid.Empty)return false;
+        // Unlike a label, a diagnostic must not turn a failed read into a GUID.
+        return !String.IsNullOrEmpty(new Native().SchemeName(scheme));
+    }
+    private static string SchemeLabel(IPower api, Guid scheme)
+    {
+        string id = scheme.ToString("D");
+        string name = api.SchemeName(scheme);
+        return name == id ? id : name + " [" + id.Substring(0,8) + "]";
+    }
     private static void Validate(IPower api, Guid setting, int value)
     {
         bool valid = setting == Boost ? value >= 0 && value <= 6 && api.Modes().Contains(value)
@@ -101,7 +120,7 @@ internal static class Power33
         {
             var setting = Setting(id);
             var scheme = Scheme(scope);
-            detail = api.SchemeName(scheme) + " · от сети";
+            detail = SchemeLabel(api,scheme) + " · от сети";
             int value = api.Read(scheme, setting);
             // A setting we cannot restore is not available for edits.
             Validate(api, setting, value);
@@ -121,16 +140,21 @@ internal static class Power33
         api.SchemeName(scheme);
         Validate(api, setting, target);
         Validate(api, setting, expected);
-        if(!restore && setting == Minimum && target > api.Read(scheme, Maximum))
+        if(setting == Minimum && target > api.Read(scheme, Maximum))
             throw new InvalidDataException("Минимум выше максимума CPU для этой схемы.");
         if(!restore && scheme != api.Active())
             throw new InvalidOperationException("Активная схема сменилась. Обнови список настроек.");
         if(api.Read(scheme, setting) != expected)
             throw new InvalidOperationException("Значение уже изменилось. Обнови список настроек.");
-        if(expected == target) return;
-        api.Write(scheme, setting, target);
-        if(api.Read(scheme, setting) != target)
-            throw new IOException("Windows не подтвердила запись в схему питания.");
+        if(expected != target)
+        {
+            api.Write(scheme, setting, target);
+            if(api.Read(scheme, setting) != target)
+                throw new IOException("Windows не подтвердила запись в схему питания.");
+        }
+        else if(!restore) return;
+        // A pending restore may already have persisted the original index.
+        // Retry activation in that case without rewriting the index.
         // PowerWriteACValueIndex persists the index. Reapply the plan only if
         // Windows is still using that exact plan. Inactive plans take effect later.
         if(api.Active() == scheme)

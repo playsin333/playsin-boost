@@ -54,6 +54,27 @@ internal static class UserSettings
     {
         foreach(string id in options.Keys)yield return Read(id);
     }
+    // HistoricalCaptureEnabled is a user preference. A separate machine policy
+    // can block recording. Inspect it only, never modify it to enable capture.
+    internal static string CaptureWarning()
+    {
+        return CaptureWarning(()=>Registry.GetValue(
+            @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\GameDVR","AllowGameDVR",null));
+    }
+    internal static string CaptureWarning(Func<object> readPolicy)
+    {
+        try
+        {
+            object value=readPolicy();
+            if(value==null||value is int&&(int)value==1)return "";
+            if(value is int&&(int)value==0)
+                return "Политика Windows может блокировать запись игр. Boost меняет только настройку пользователя. Политика останется без изменений.";
+        }
+        catch(UnauthorizedAccessException){}
+        catch(System.Security.SecurityException){}
+        catch(IOException){}
+        return "Не удалось проверить политику записи игр. Boost проверит только настройку пользователя.";
+    }
     internal static TuneItem Read(string id)
     {
         try {
@@ -77,7 +98,9 @@ internal static class UserSettings
             }
             else if(!ReadParam(opt.get,0,out current,0))throw new Win32Exception();
             if(!Allows(id,current))throw new InvalidDataException("Нестандартное значение. Настрой вручную в Windows.");
-            return new TuneItem(id,"",current,"",opt.key==null?"":"Для обновления интерфейса может понадобиться повторный вход в Windows.");
+            string detail=id=="capture"?CaptureWarning():
+                opt.key==null?"":"Для обновления интерфейса может понадобиться повторный вход в Windows.";
+            return new TuneItem(id,"",current,"",detail);
         } catch(Exception e){return new TuneItem(id,"",null,e.Message);}
     }
     internal static void Set(string id,int expected,int target)

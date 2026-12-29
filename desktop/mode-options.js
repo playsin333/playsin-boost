@@ -38,9 +38,9 @@ async function saveOptions(){
 }
 function optionsScreen(){
  const intro=head('Параметры режима','Общие действия при запуске. Для каждой игры можно выбрать свой набор.',localBtn('refresh-options','Обновить',false,moduleBusy||moduleTouched));
- if(!moduleInfo)return intro+alert(moduleProblem)+(moduleBusy?'<div class="running">Читаем настройки…</div>':'')+actions(link('mode','Назад'))+needPack();
- const info=moduleInfo,d=moduleDraft,o=info.state.options,blocked=!['off','missing'].includes(gameMode.phase);
- const locked=moduleBusy||!pack||blocked||!info.revision;
+ if(!moduleInfo)return intro+alert(moduleProblem)+(moduleBusy?'<div class="running">Читаем настройки…</div>':repairControl())+actions(link('mode','Назад'))+needPack();
+ const info=moduleInfo,d=moduleDraft,o=info.state.options,blocked=updatesBlocked();
+ const locked=moduleBusy||modePending||!pack||blocked||!info.revision;
  const noLimit=info.downloadsSupported===false,noPurge=info.purgeSupported===false;
  const incompatible=(noLimit&&d.downloads>0)||(noPurge&&d.purge)||(!info.ecoSupported&&d.ecoPrograms.length>0);
  const programs=info.choices.map((p,i)=>{
@@ -61,20 +61,25 @@ function optionsScreen(){
     section('Программы','<p class="sub">'+(info.ecoSupported?'EcoQoS переводит фоновые программы в экономичный режим. Они могут работать медленнее.':'EcoQoS не поддерживается. Нужна совместимая Windows 11.')+' Закрытые программы не откроются сами.</p>'+
      '<div class="programs">'+(programs||note('Нет подходящих программ.'))+'</div>')+'</div>'+
    '<div class="savegroup">'+localBtn('save-options',moduleBusy?'Подожди…':!o?'Установить и сохранить':!info.state.supportsLists?'Обновить и сохранить':'Сохранить',true,locked||incompatible||!!(o&&info.state.supportsLists&&!moduleTouched))+
-    localBtn('reset-options','Сбросить ввод',false,moduleBusy||!moduleTouched)+'<span class="sub">Служебные скрипты и задачи · потребуется подтверждение Windows</span></div>';
+    localBtn('reset-options','Сбросить ввод',false,moduleBusy||!moduleTouched)+'<span class="sub">Служебные скрипты и задачи · потребуется подтверждение Windows</span></div>'+
+   section('Проверка игрового модуля','<p class="sub">Проверить служебные файлы и задания, сохранив параметры Windows. Boost покажет список действий до записи.</p>'+repairControl());
 }
 function profilePrograms(d,opts,blocked){
  const info=moduleInfo,custom=d.closePrograms!=null,available=info?.choices.filter(p=>p.close)||[];
  const selected=custom?d.closePrograms:(opts?.programs||[]);
  const eco=opts?.ecoPrograms||[];
- return sw('auto','close','Попросить программы закрыться',d.close?(selected.join(', ')||'Выбери программы ниже.'):'Штатное закрытие без повторного запуска.',d.close,blocked)+
+ const browser=n=>/^(chrome|msedge|firefox|brave|opera|vivaldi|yandex)$/i.test(n);
+ const effective=eco.filter(n=>!(d.keepBrowsers&&browser(n))&&!(d.close&&hasName(selected,n)));
+ return sw('auto','close','Попросить программы закрыться',d.close?(selected.join(', ')||(custom?'Выбери программы ниже.':'Общий список пуст. Нажми «Для этой игры» и выбери программы.')):'Штатное закрытие без повторного запуска.',d.close,blocked)+
  (d.close?'<div class="profile-programs">'+
    '<div class="tabs"><button data-list="shared" aria-pressed="'+!custom+'" '+(blocked?'disabled':'')+'>Общий список</button>'+
    '<button data-list="own" aria-pressed="'+custom+'" '+(blocked?'disabled':'')+'>Для этой игры</button></div>'+
    (custom?'<div class="program-picks">'+available.map(p=>'<button data-app-name="'+esc(p.name)+'" aria-pressed="'+hasName(selected,p.name)+'" '+(blocked?'disabled':'')+'>'+esc(p.name)+'</button>').join('')+'</div>':'')+
    (moduleProblem?alert(moduleProblem)+actions(localBtn('refresh-options','Повторить',false,moduleBusy)):'')+
    (custom&&!selected.length&&!moduleBusy?'<p class="sub">Выбери хотя бы одну программу.</p>':'')+'</div>':'')+
- sw('auto','eco','Экономичный фон · EcoQoS',eco.length?'Временно замедлить '+eco.join(', ')+'. Закрытие имеет приоритет.':'Сначала выбери программы в параметрах режима.',d.eco,blocked||(!d.eco&&(!eco.length||!info?.ecoSupported)));
+ sw('auto','eco','Экономичный фон · EcoQoS',effective.length?'Временно замедлить '+effective.join(', ')+'. Закрытие имеет приоритет.':
+  eco.length?'После исключений подходящих программ нет.':'Сначала выбери программы в параметрах режима.',d.eco,blocked||(!d.eco&&(!eco.length||!info?.ecoSupported)))+
+ (d.eco&&(eco.some(browser)||d.keepBrowsers)?sw('auto','keepBrowsers','Не замедлять браузеры','Для трансляций, музыки или звонка в браузере во время этой игры.',d.keepBrowsers,blocked):'');
 }
 document.addEventListener('change',e=>{
  const el=e.target;

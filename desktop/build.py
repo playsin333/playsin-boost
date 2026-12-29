@@ -17,9 +17,10 @@ VERSION = "1.0.2903.40"
 DIGEST = "ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74"
 DLLS = ["Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll"]
 SOURCES = ("App.cs", "Tray.cs", "InstalledGameMode.cs", "AutomaticMode.cs", "Library.cs", "Diagnostics.cs", "Pulse.cs",
-           "TuneItem.cs", "TuneJournal.cs", "UserSettings.cs", "Tuning33.cs", "Graphics33.cs", "Power33.cs", "GameSettings.cs")
+           "TuneItem.cs", "TuneJournal.cs", "UserSettings.cs", "Tuning33.cs", "Graphics33.cs", "Power33.cs", "GameSettings.cs", "ModuleReadiness.cs",
+           "GameDiscovery.cs", "SupportReport.cs", "DesktopActions.cs")
 MANIFEST = """<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-<assemblyIdentity name="PlaysinBoost" version="3.3.0.0" processorArchitecture="amd64" type="win32"/>
+<assemblyIdentity name="PlaysinBoost" version="3.4.0.0" processorArchitecture="amd64" type="win32"/>
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
 <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application></compatibility>
 <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application>
@@ -69,7 +70,7 @@ def interface():
         "/* SHELL */": (HERE / "shell.js").read_text("utf-8"),
         "/* ART */": (HERE / "landscape.js").read_text("utf-8"),
         "/* DESKTOP */": (HERE / "desktop.js").read_text("utf-8").replace(
-            "/* SETTINGS */", "\n".join((HERE / name).read_text("utf-8") for name in ("settings.js", "mode-options.js"))),
+            "/* SETTINGS */", "\n".join((HERE / name).read_text("utf-8") for name in ("settings.js", "mode-options.js", "game-tools.js"))),
     }
     template = (HERE / "index.html").read_text("utf-8")
     if (HERE / "desktop.js").read_text("utf-8").count("/* SETTINGS */") != 1:
@@ -86,20 +87,34 @@ $ErrorActionPreference='Stop'
 $source=[IO.File]::ReadAllText($env:PLAYSIN_INPUT)
 $common=[regex]::Match($source,"(?ms)^\x24CommonCode = @'\r?\n(.*?)^'@").Groups[1].Value
 $names=@('Initialize-BoostGraphicsNative','Split-RegPath','Open-RegBase','Get-RegValue','Convert-RegData','Set-RawReg','Remove-RawReg','Write-JsonAtomic','Write-BoostTextAtomic','Read-Json','Get-RtssDirectory','Get-GpuPreference','Get-SingleGameGpu','Set-SingleGameGpu','Get-SingleGameBackup','Get-SingleGameRestoreInfo','Get-SingleGameValue','Save-SingleGameValue')
+$discovery=@('Split-RegPath','Open-RegBase','Get-RegValue','Get-GameFolders')
 $definitions=@{}
 foreach($unit in @($common,$source)){
     $tokens=$null;$errors=$null
     $tree=[Management.Automation.Language.Parser]::ParseInput($unit,[ref]$tokens,[ref]$errors)
     if($errors.Count){throw $errors[0].Message}
     foreach($fn in $tree.EndBlock.Statements){
-        if($fn -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $fn.Name){
+        if($fn -is [Management.Automation.Language.FunctionDefinitionAst] -and ($names -contains $fn.Name -or $discovery -contains $fn.Name)){
             $definitions[$fn.Name]=$fn.Extent.Text
         }
+        if($fn -is [Management.Automation.Language.AssignmentStatementAst] -and $fn.Left.Extent.Text -eq '$GameExeNames'){$games=$fn.Extent.Text}
     }
 }
 $code=@(foreach($name in $names){if(!$definitions.ContainsKey($name)){throw "Missing $name"};$definitions[$name]}) -join ([Environment]::NewLine)
 $template=[IO.File]::ReadAllText($env:PLAYSIN_TEMPLATE)
 [IO.File]::WriteAllText($env:PLAYSIN_WORKER,$template.Replace('# <profile-functions>',$code),[Text.UTF8Encoding]::new($false))
+if(!$games){throw 'Missing game names'}
+$code=@(foreach($name in $discovery){if(!$definitions.ContainsKey($name)){throw "Missing $name"};$definitions[$name]}) -join ([Environment]::NewLine)
+$scan=@'
+param([string[]]$Drives,[Threading.CancellationToken]$Token)
+$ErrorActionPreference='Stop'
+# <known-executables>
+# <discovery-functions>
+$status=@{}
+$folders=@(Get-GameFolders $status -LocalDrives $Drives -SearchToken $Token)
+@{folders=$folders; issues=$status.Issues.Count; names=$GameExeNames} | ConvertTo-Json -Compress -Depth 4
+'@
+[IO.File]::WriteAllText((Join-Path ([IO.Path]::GetDirectoryName($env:PLAYSIN_WORKER)) 'discovery.ps1'),$scan.Replace('# <known-executables>',$games).Replace('# <discovery-functions>',$code),[Text.UTF8Encoding]::new($false))
 """
     env = dict(os.environ, PLAYSIN_INPUT=str(ROOT/"PLAYSIN BOOST 3.0.bat"), PLAYSIN_TEMPLATE=str(HERE/"profile.ps1"), PLAYSIN_WORKER=str(folder/"profile.ps1"))
     subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],check=True,env=env)
@@ -130,9 +145,9 @@ def build(out,sdk):
         (folder/"app.manifest").write_text(MANIFEST,encoding="utf-8")
         (folder/"launcher.sha256").write_bytes(hashlib.sha256((ROOT/"PLAYSIN BOOST 3.0.bat").read_bytes()).digest())
         (folder/"sources.sha256").write_bytes(source_stamp())
-        resources = DLLS+["launcher.sha256","sources.sha256","WebView2Loader.dll","notices.txt","interface.html","profile.ps1","tray-on.ico"]
+        resources = DLLS+["launcher.sha256","sources.sha256","WebView2Loader.dll","notices.txt","interface.html","profile.ps1","discovery.ps1","tray-on.ico"]
         binary=folder/"playsin boost.exe"
-        subprocess.run([str(csc),"/nologo","/optimize+","/target:winexe","/platform:x64","/codepage:65001",
+        subprocess.run([str(csc),"/nologo","/utf8output","/optimize+","/target:winexe","/platform:x64","/codepage:65001",
                         "/win32icon:logo.ico","/win32manifest:app.manifest","/out:"+str(binary),
                         "/r:System.Windows.Forms.dll","/r:System.Drawing.dll","/r:System.Web.Extensions.dll","/r:System.Management.dll","/r:"+str(powershell)]
                        +["/r:"+dll for dll in DLLS]+["/resource:"+n+","+n for n in resources]+[str(HERE/n) for n in SOURCES],cwd=folder,check=True)

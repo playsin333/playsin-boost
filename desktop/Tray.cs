@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -18,9 +19,10 @@ internal sealed partial class BoostWindow
     private Icon activeIcon;
     private ModeState lastMode, snapshot=new ModeState{phase="loading",detail=""};
     private AutoGameProfile[] autoProfiles;
+    private AutomaticMode.ProcessFilter processFilter;
     private DateTime retryProfilesAfter;
     private string lastMessage, pendingOperation, previousPhase;
-    private string previousSession, previousGame;
+    private string previousSession, previousGame, finishedSession;
     private bool allowExit, shownHint, closingFromMenu, scanning;
 
     private void StartTray()
@@ -87,7 +89,25 @@ internal sealed partial class BoostWindow
     private void InvalidateAutoProfiles()
     {
         autoProfiles=null;
+        processFilter=null;
         retryProfilesAfter=DateTime.MinValue;
+    }
+
+    private async Task<object> SetSkipNext(string path,bool enabled)
+    {
+        if(profileBusy||savingGameSettings||tuningBusy||pendingOperation!=null||closingFromMenu||allowExit)
+            throw new InvalidOperationException("Дождись завершения текущего действия.");
+        long requestedAt=DateTime.UtcNow.ToFileTimeUtc();
+        profileBusy=true;
+        InvalidateAutoProfiles();
+        try
+        {
+            await Task.Run(()=>games.SetSkipNext(path,enabled,requestedAt));
+            autoProfiles=await Task.Run((Func<AutoGameProfile[]>)AutoGameProfiles);
+            UpdateTray();
+            return await Task.Run((Func<object>)LibraryData);
+        }
+        finally {profileBusy=false;}
     }
 
     private async Task PollGames()
@@ -107,7 +127,18 @@ internal sealed partial class BoostWindow
                 autoProfiles=loaded;
             }
             var profiles=autoProfiles;
-            var scan=profiles.Length==0?new GameProcessScan():await Task.Run(()=>AutomaticMode.RunningGames(profiles));
+            if(processFilter==null)processFilter=new AutomaticMode.ProcessFilter(profiles);
+            var scan=profiles.Length==0?new GameProcessScan():await Task.Run((Func<GameProcessScan>)processFilter.Read);
+            if(profiles!=autoProfiles||IsDisposed||allowExit||closingFromMenu||profileBusy)return;
+            if(scan.paths.Count>0&&profiles.Any(p=>p.Skip!=null))
+            {
+                AutoGameProfile[] updated;
+                try {updated=await Task.Run(()=>games.ObserveSkips(profiles,scan));}
+                catch {if(profiles==autoProfiles)InvalidateAutoProfiles();throw;}
+                if(profiles!=autoProfiles||IsDisposed||allowExit||closingFromMenu)return;
+                if(updated!=profiles)processFilter=null;
+                autoProfiles=profiles=updated;
+            }
             var current=await engine.LatestAsync();
             if(IsDisposed||allowExit||closingFromMenu||pendingOperation!=null||profileBusy||savingGameSettings||tuningBusy)return;
             // Respect a changed checkbox or a removed game while scanning.
@@ -121,6 +152,7 @@ internal sealed partial class BoostWindow
             {
                 UpdateTray();
                 await Task.Run(()=>engine.StartAutomaticAsync(candidate));
+                automatic.SessionStarted(candidate.Path);
             }
             catch(Exception ex)
             {
@@ -139,6 +171,7 @@ internal sealed partial class BoostWindow
     private void ObserveSession(ModeState state)
     {
         if(state.phase=="transition"||state.phase=="error"||state.phase=="loading"||state.phase=="starting")return;
+        if(state.phase=="on")automatic.SessionStarted(state.autoPath);
         string id=state.sessionId;
         bool different=id!=null&&id!=previousSession;
         if(state.phase==previousPhase&&!different)return;
@@ -146,6 +179,7 @@ internal sealed partial class BoostWindow
         previousPhase=state.phase;
         if(state.phase=="on"||state.phase=="recovery")
         {
+            finishedSession=null;
             previousSession=id;
             previousGame=state.gamePath??state.autoPath??"";
         }
@@ -157,8 +191,10 @@ internal sealed partial class BoostWindow
             RecordModeEvent("Игровой сеанс прерван",state.detail,true,id,"interrupted",previousGame);
         else if(before=="on"||before=="recovery")
         {
-            RecordModeEvent(before=="recovery"?"Игровой режим восстановлен":"Игровой режим выключен","Модуль завершил сеанс.",
+            if(state.unconfirmedReturn)RecordModeEvent("Возврат настроек не подтверждён",state.detail,true,previousSession,"end",previousGame);
+            else RecordModeEvent(before=="recovery"?"Игровой режим восстановлен":"Игровой режим выключен","Модуль завершил сеанс.",
                 false,previousSession,"end",previousGame);
+            finishedSession=previousSession;
             previousSession=null;previousGame=null;
         }
     }
@@ -175,7 +211,9 @@ internal sealed partial class BoostWindow
         if(IsDisposed || allowExit)return;
         if(current!=null){snapshot=current;ObserveSession(current);}
         var state=snapshot.Copy();
+        state.finishedSessionId=finishedSession;
         automatic.Describe(state);
+        if(autoProfiles!=null)state.skipNext=autoProfiles.Where(p=>p.Skip!=null&&p.Skip.after>0).Select(p=>p.Path).ToArray();
         if(pendingOperation!=null){state.phase=pendingOperation;state.canStop=false;}
         lastMode=state;
         string payload=json.Serialize(new {type="gameMode",state});
@@ -187,17 +225,18 @@ internal sealed partial class BoostWindow
         {
             case "loading": title="Проверяем игровой режим…";break;
             case "on": title=state.partial?"Игровой режим включён частично":state.automatic?"Игровой режим · авто":"Игровой режим включён"; break;
-            case "off": title="Игровой режим выключен"; break;
+            case "off": title=state.unconfirmedReturn?"Возврат не подтверждён":"Игровой режим выключен"; break;
             case "starting": title="Игровой режим включается…";break;
             case "stopping": title="Игровой режим выключается…";break;
             case "transition": title="Игровой модуль меняет состояние…";break;
             case "recovery": title="Требуется восстановление режима";break;
             case "recovering": title="Восстанавливаем настройки…";break;
+            case "repairing": title="Проверяем игровой модуль…";break;
             default: title="Игровой модуль недоступен";break;
         }
         tray.Text="playsin boost · "+title;
         tray.Icon=active?activeIcon:Icon;
-        toggleItem.Enabled=!closingFromMenu&&(state.canStop||state.phase=="off"||state.phase=="recovery");
+        toggleItem.Enabled=!closingFromMenu&&!state.unconfirmedReturn&&(state.canStop||state.phase=="off"||state.phase=="recovery");
         toggleItem.Text=state.canStop?"Выключить игровой режим":state.phase=="off"?"Включить игровой режим":state.phase=="recovery"?"Восстановить настройки и оставить режим выключенным":title;
         exitItem.Enabled=pendingOperation==null&&!closingFromMenu&&state.phase!="starting";
         exitItem.Text=state.canStop?"Выключить режим и выйти":"Выйти";
@@ -229,7 +268,8 @@ internal sealed partial class BoostWindow
         {
             var state=await engine.ReadAsync();
             bool confirmed=true;
-            if(enable && state.phase=="off" && state.options!=null && state.options.programs.Length>0 && state.options.force)
+            if(state.unconfirmedReturn)throw new InvalidOperationException(state.detail);
+            if(confirmed && enable && state.phase=="off" && state.options!=null && state.options.programs.Length>0 && state.options.force)
             {
                 ShowFromTray();
                 string list=String.Join(", ",state.options.programs);
@@ -259,7 +299,7 @@ internal sealed partial class BoostWindow
             for(int i=0;i<20&&(state.phase=="transition"||state.phase=="starting");i++){await Task.Delay(250);state=await engine.ReadAsync();}
             if(state.canStop)await ChangeMode(false);
             else if(state.phase=="transition"||state.phase=="starting")throw new InvalidOperationException("Модуль всё ещё меняет состояние.");
-            else if(state.phase=="recovery"||state.phase=="error")throw new InvalidOperationException(state.detail);
+            else if(state.unconfirmedReturn||state.phase=="recovery"||state.phase=="error")throw new InvalidOperationException(state.detail);
         }
         catch(Exception ex)
         {
@@ -282,6 +322,8 @@ internal sealed partial class BoostWindow
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         allowExit=true;
+        stopBackground.Cancel();
+        CancelDiscovery();
         trayPoll.Stop();
         tray.Visible=false;
         trayPoll.Dispose();

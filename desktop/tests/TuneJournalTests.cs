@@ -18,6 +18,24 @@ internal static class TuneJournalTests
         return new TuneStep{id=row.item.id,scope=row.item.scope,target=value,expected=row.item.value,restore=restore,
             revision=row.backup==null?"":row.backup.revision};
     }
+    static void CheckHardwareLimit(string root)
+    {
+        var plan=Enumerable.Range(0,3).SelectMany(n=>new[]{"boost","minCpu","epp"}.Select(id=>
+            new TuneStep{id=id,scope=n.ToString(),expected=0,target=1,restore=true})).ToArray();
+        var user=new TuneStep{id="animations",scope="",expected=1,target=0};
+        TunePlan.CheckSize(plan.Take(8).Concat(new[]{user}).ToArray());
+        var mixed=plan.Take(8).Concat(new[]{new TuneStep{id="nvBackground",scope="",expected=0,target=30}}).ToArray();
+        Reject(()=>TunePlan.CheckSize(mixed),"driver counts towards the same limit");
+        bool read=false,called=false;
+        var journal=new TuneJournal(root,()=>{read=true;return new TuneItem[0];},null,(id,v)=>true);
+        try
+        {
+            journal.Apply(plan.Concat(new[]{user}).ToArray(),steps=>{called=true;return null;});
+            throw new Exception("Oversized hardware plan accepted");
+        }
+        catch(InvalidDataException e){Check(e.Message.Contains("8"),"explain hardware limit");}
+        Check(!read&&!called&&Directory.GetFiles(root).Length==0,"reject entire plan before lock, backup, elevation or user changes");
+    }
     public static int Main(string[] args)
     {
         string root=Path.Combine(Path.GetTempPath(),"BoostTuning-"+Guid.NewGuid().ToString("N"));
@@ -25,6 +43,10 @@ internal static class TuneJournalTests
         Directory.CreateDirectory(root);
         try
         {
+            CheckHardwareLimit(root);
+            Check(UserSettings.CaptureWarning(()=>null)==""&&UserSettings.CaptureWarning(()=>1)=="","no policy restriction");
+            Check(UserSettings.CaptureWarning(()=>0).Length>0,"disabled recording policy warning");
+            Check(UserSettings.CaptureWarning(()=>{throw new UnauthorizedAccessException();}).Length>0,"unreadable policy warning");
             var map=new Dictionary<string,int>{{"animations",1},{"transparency",-1},{"boostA",2},{"boostB",0}};
             string plan="A";
             Func<string,string,TuneItem> read=(id,scope)=>new TuneItem(id,scope,map[id+scope]);
@@ -58,6 +80,19 @@ internal static class TuneJournalTests
             var old=journal.Rows().Single(x=>x.inactive);
             Reject(()=>journal.Apply(new[]{Change(old,1)},apply),"cannot change a different scheme");
             Check(journal.Apply(new[]{Change(old,2,true)},apply).Single().ok&&map["boostA"]==2&&map["boostB"]==0,"restore only original scheme");
+            Check(journal.Apply(new[]{Change(journal.Rows()[2],2)},apply)[0].ok,"change setting of active scheme B");
+            var undoPower=Change(journal.Rows()[2],0,true);
+            var failed=journal.Apply(new[]{undoPower},steps=>{apply(steps);throw new IOException("activation failed");});
+            var pending=journal.Rows()[2];
+            Check(!failed[0].ok&&pending.backup.pending&&pending.item.value==pending.backup.original,"index restored before activation failed");
+            int retries=0;
+            failed=journal.Apply(new[]{Change(pending,0,true)},steps=>{retries++;throw new IOException("still failed");});
+            Check(retries==1&&!failed[0].ok&&journal.Rows()[2].backup.pending,"retry activation and keep baseline on another failure");
+            var success=journal.Apply(new[]{Change(journal.Rows()[2],0,true)},steps=>{
+                retries++;Check(steps.Single().restore&&steps[0].expected==steps[0].target,"retry uses matching index");
+                return new Dictionary<string,string>();
+            });
+            Check(retries==2&&success[0].ok&&journal.Rows()[2].backup==null,"remove baseline only after successful activation");
             var changes=new[]{Change(first[0],0),Change(first[1],1)};
             var result=journal.Apply(changes,steps=>{apply(steps.Take(1).ToArray());return new Dictionary<string,string>();});
             Check(result[0].ok&&!result[1].ok,"partial readback");

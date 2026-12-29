@@ -50,9 +50,14 @@ try {
     Assert (@($plan | Where-Object { $_.Id -eq 'nvidia' }).Count -eq 0) 'NVIDIA omitted on AMD machine'
     Assert (@($plan | Where-Object { $_.Pre -and $_.Id -in @('security','network','apps','cleanup','timer') }).Count -eq 0) 'default preset avoids additional/removal blocks'
     $max = @(Get-BoostPlan @{IsNvidia=$true;IsAmdGpu=$true} 'Max')
-    Assert ($max.Count -eq 26 -and (@($max | Where-Object { -not $_.Pre }).Id -join ',') -eq 'security,timer,cleanup') 'maximum keeps all blocks available, without preselecting security, boot timers or cleanup'
+    Assert ($max.Count -eq 26 -and (@($max | Where-Object { $_.Pre }).Id -join ',') -eq 'interface,memory,privacy,startup,tasks,services,defender,game-profiles') 'maximum keeps the complete catalog and preselects only Windows, background and game profiles'
     $game = @(Get-BoostPlan $sys 'Gaming' | Where-Object { $_.Pre })
-    Assert (@($game.Id) -contains 'video' -and @($game.Id) -contains 'game-profiles' -and @($game.Id) -notcontains 'amd') 'gaming preset selects Windows/game profiles without global driver quality changes'
+    Assert (($game.Id -join ',') -eq 'game-profiles') 'gaming leaves global Windows settings and drivers unselected'
+    foreach ($preset in @('Keep','Light','Gaming','Max')) {
+        $limited=@(Get-BoostPlan @{IsNvidia=$true;IsAmdGpu=$true;WeakRam=$true} $preset @{System=$true;Video=$true} | Where-Object { $_.Pre })
+        Assert (@($limited.Id | Where-Object { $_ -in @('power','global-timer','timer','video','network','nvidia','amd','system','storage','security','apps','input','programs','cleanup') }).Count -eq 0) ($preset+' does not opt into global tuning, installation or removal on weak hardware')
+        if ($preset -eq 'Gaming') { Assert (($limited.Id -join ',') -eq 'game-profiles') 'limited hardware never forces appearance or browser changes into a gaming plan' }
+    }
     $script:BoostCatalog = $max
     $script:Answers = New-Object 'System.Collections.Generic.Queue[string]'
     function Read-Line { return $script:Answers.Dequeue() }
@@ -104,7 +109,7 @@ try {
     function Find-JunkApps { return @(@{Title='Example';Name='Example';Packages=@()}) }
     $script:Answers.Enqueue('0') # Mandatory explicit FPS answer, even in Max.
     $answers=Get-Answers $hw 'Strong' @{} $ctx 'Max' @('apps','defender')
-    Assert (@($answers.Junk).Count -eq 0 -and @($answers.DefExcl).Count -eq 0 -and -not $answers.Light) 'automatic maximum never preselects app removal or Defender exclusions'
+    Assert (@($answers.Junk).Count -eq 0 -and @($answers.DefExcl).Count -eq 0 -and -not $answers.Light -and -not $answers.Menu) 'automatic maximum never preselects app removal, a new context menu or Defender exclusions'
     Assert (-not $answers.VbsOff -and -not $answers.Spectre -and -not $answers.Timer) 'unselected security and timer blocks do not request disabling protection'
     # Rollback verifies the saved value and handles later manual changes explicitly.
     Import-Functions $RollbackBody

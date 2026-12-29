@@ -217,6 +217,7 @@ internal sealed partial class BoostWindow
             var pack=await Task.Run((Func<PackStatus>)InspectPack);
             if(pack.state!="ready")throw new InvalidDataException(pack.detail);
             var current=await engine.ReadAsync();
+            if(current.unconfirmedReturn)throw new InvalidOperationException(current.detail);
             if(current.phase!="missing"&&current.phase!="off")
                 throw new InvalidOperationException("Выключи режим и дождись восстановления настроек.");
             if(await Task.Run(()=>GameSettings.Revision(systemFolder))!=data["revision"] as string)

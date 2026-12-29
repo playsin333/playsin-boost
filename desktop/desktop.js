@@ -55,27 +55,28 @@ window.playsinDesktop=(()=>{
   requests.delete(id);
   error?job.reject(new Error(error)):job.resolve(result);
  });
- const buttonIcons={pick:'plus',apply:'save',read:'refresh',reload:'refresh',scan:'selfcheck','refresh-log':'refresh',modeOn:'play',modeOff:'stop',recover:'undo','restore-GPU':'undo','restore-FPS':'undo'};
+ const buttonIcons={pick:'plus',apply:'save',read:'refresh',reload:'refresh',scan:'selfcheck','quick-scan':'selfcheck','refresh-log':'refresh',modeOn:'play',modeOff:'stop',recover:'undo','restore-GPU':'undo','restore-FPS':'undo'};
  const localBtn=(key,text,primary=false,disabled=false)=>'<button type="button" data-local="'+key+'" class="'+(primary?'solid':'btn')+'"'+(disabled?' disabled':'')+'>'+(buttonIcons[key]?icon(buttonIcons[key]):'')+esc(text)+'</button>';
  const name=path=>path.split('\\').pop();
  const gameName=path=>name(path).replace(/\.exe$/i,'');
  const aliases={cs2:'Counter-Strike 2',dota2:'Dota 2',gta5:'Grand Theft Auto V',gta5_enhanced:'Grand Theft Auto V Enhanced',r5apex:'Apex Legends',cyberpunk2077:'Cyberpunk 2077',valorant:'VALORANT','valorant-win64-shipping':'VALORANT','fortniteclient-win64-shipping':'Fortnite',tslgame:'PUBG',eldenring:'Elden Ring'};
  const friendly=path=>{const key=gameName(path).toLowerCase();return Object.hasOwn(aliases,key)?aliases[key]:gameName(path)};
- const titles={loading:'Проверяем…',off:'Выключен',on:'Включён',starting:'Включается…',stopping:'Выключается…',transition:'Переключается…',missing:'Нужен модуль',error:'Недоступен',recovery:'Нужно восстановление',recovering:'Восстанавливаем…'};
+ const titles={loading:'Проверяем…',off:'Выключен',on:'Включён',starting:'Включается…',stopping:'Выключается…',transition:'Переключается…',missing:'Нужен модуль',error:'Недоступен',recovery:'Нужно восстановление',recovering:'Восстанавливаем…',repairing:'Проверяем модуль…'};
  const clocks=t=>{
   const date=new Date(t);
   return Number.isFinite(date.getTime())?date.toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'Дата неизвестна';
  };
- const drafts=new Map(), optionKeys=['enabled','power','downloads','close','eco','closePrograms'];
+ const drafts=new Map(), optionKeys=['enabled','power','downloads','close','eco','keepBrowsers','closePrograms'];
  let automatic=[],pack=false,hardwareAt=0,reading=false,logData=null,logBusy=false,logError='',filter='all',pageSize=40;
  let scan=null,scanning=false,scanError='',scanAt=0,notice='',packInfo=null,loaded=false;
  let lastGame=saved('lastGame'),search='',modePending=false,packRevision=0;
  const enabled=p=>automatic.some(v=>v.toLowerCase()===p.toLowerCase());
- const menu=(n,text,primary=false)=>localBtn('menu-'+n,text,primary,!pack);
+ const updatesBlocked=()=>gameMode.unconfirmedReturn||!['off','missing'].includes(gameMode.phase);
+ const menu=(n,text,primary=false)=>localBtn('menu-'+n,text,primary,!pack||([9,13,17].includes(n)&&updatesBlocked()));
  const alert=t=>t?'<div role="alert" class="notice warn">'+icon('warn')+'<span>'+esc(t)+'</span></div>':'';
  const badge=(text,level='info')=>'<span class="badge '+level+'">'+esc(text)+'</span>';
- const modeTitle=()=>gameMode.phase==='on'&&gameMode.partial?'Включён частично':titles[gameMode.phase]||'Недоступен';
- const modeBadge=()=>badge(modeTitle(),gameMode.partial?'warn':gameMode.phase==='on'?'ok':['recovery','error'].includes(gameMode.phase)?'warn':'info');
+ const modeTitle=()=>gameMode.unconfirmedReturn?'Возврат не подтверждён':gameMode.phase==='on'&&gameMode.partial?'Включён частично':titles[gameMode.phase]||'Недоступен';
+ const modeBadge=()=>badge(modeTitle(),gameMode.unconfirmedReturn||gameMode.partial?'warn':gameMode.phase==='on'?'ok':['recovery','error'].includes(gameMode.phase)?'warn':'info');
  const needPack=()=>pack||!loaded?'':note((packInfo?.detail?packInfo.detail+' ':'')+'Для консольных функций распакуй ZIP '+appVersion+' целиком и открой приложение рядом с BAT.')+
    actions(localBtn('retry-library','Проверить комплект снова',false,busy),anchorExternal('https://github.com/playsin333/playsin-boost','Открыть GitHub'));
  function updatePack(info){
@@ -84,7 +85,13 @@ window.playsinDesktop=(()=>{
   if(packInfo&&['state','detail','folder','version'].every(key=>packInfo[key]===info[key]))return;
   packInfo=info;pack=info.state==='ready';
   if(current==='game'&&document.activeElement?.matches('#local-fps,select')){modeDeferred=true;return}
-  if(!isTunePage()&&['mode','mode-options','game','history','rollback','updates','tools-update','selfcheck','after','checker'].includes(current))render();
+  if(isTunePage()){
+   // A file check on activation must not interrupt typing or close the plan.
+   const tools=$('.legacy .pack-tools');
+   if(tools)tools.innerHTML=consoleTools();
+   return;
+  }
+  if(['mode','mode-options','game','history','rollback','updates','tools-update','selfcheck','after','checker'].includes(current))render();
  }
  function footer(){
   const label=$('#mode-label');
@@ -107,18 +114,20 @@ window.playsinDesktop=(()=>{
   const index=paths.indexOf(p);
   return '<button type="button" class="linkrow game-row" data-entry="'+index+'" '+(busy?'disabled':'')+'>'+tile(p)+
     '<span class="game-title"><strong>'+esc(friendly(p))+'</strong><span class="sub">'+esc(compact?name(p):p)+'</span></span>'+
-    '<span class="tail">'+(drafts.has(p)?badge('Черновик'):enabled(p)?badge('Авто','ok'):compact?'':badge('Вручную'))+icon('next')+'</span></button>';
+    '<span class="tail">'+(drafts.has(p)?badge('Черновик'):skipLabel(p)?badge(skipLabel(p)):enabled(p)?badge('Авто','ok'):compact?'':badge('Вручную'))+icon('next')+'</span></button>';
  }
  function listGames(){
   const q=search.toLowerCase().trim();
   return paths.filter(p=>!q||(friendly(p)+' '+p).toLowerCase().includes(q)).map(p=>entry(p)).join('')||'<p class="empty">Совпадений нет. Попробуй другое имя или путь.</p>';
  }
  function library(){
-  return head('Мои игры',loaded&&paths.length?'В библиотеке · '+paths.length+'   /   Автопрофили · '+automatic.length:'',localBtn('pick','Добавить игру',true,busy||!loaded))+
+  return head('Мои игры',loaded&&paths.length?'В библиотеке · '+paths.length+'   /   Автопрофили · '+automatic.length:'',
+    actions(localBtn('find-games','Найти мои игры',false,busy||!loaded||findingGames),localBtn('pick','Добавить игру',true,busy||!loaded)))+
+   searchPanel()+
    alert(libraryError)+(libraryError?actions(localBtn('retry-library','Прочитать снова',false,busy)):'')+
    (!loaded?note('Читаем библиотеку…'):paths.length?
     '<label class="search">'+icon('search')+'<input type="search" aria-label="Поиск игр" placeholder="Поиск по названию или пути" value="'+esc(search)+'"></label><div id="game-list" class="panel">'+listGames()+'</div>':
-    libraryError?'':'<div class="emptygames">'+icon('library')+'<h2>Добавь первую игру</h2><p class="sub">Выбери EXE самой игры. Здесь можно настроить видеокарту, лимит FPS и автоматический режим.</p></div>');
+    libraryError||found||findingGames?'':'<div class="emptygames">'+icon('library')+'<h2>Добавь первую игру</h2><p class="sub">Найди игру в Steam, Epic Games или Riot Games либо укажи её EXE. Здесь можно настроить видеокарту, лимит FPS и автоматический режим.</p></div>');
  }
  // A sample is tied to the visible page. Never synthesize missing points.
  let samples=[],pulseTimer=0,pulseBusy=false,lastStamp=0;
@@ -184,10 +193,21 @@ window.playsinDesktop=(()=>{
  function overview(){
   const m=gameMode,on=m.phase==='on',lost=m.phase==='recovery',failed=m.phase==='error'&&m.canStop;
   const owner=m.gamePath||m.autoPath||'';
+  if(m.unconfirmedReturn)return '<section class="hero"><div class="over">'+icon('warn')+'Игровой режим</div><h2>Проверь прошлый сеанс</h2><p>'+esc(m.detail)+'</p>'+
+   actions(link('mode','Игровой режим',true),link('history','История'))+'</section>';
   const selected=paths.find(p=>p.toLowerCase()===owner.toLowerCase())||paths.find(p=>p===lastGame)||paths[0];
+  if(loaded&&!libraryError&&!selected&&!on&&!failed&&!lost&&['missing','off'].includes(m.phase)){
+   const checked=scan&&!scanError,attention=scan?.filter(f=>f.level==='warn')||[];
+   const unknown=scan?.filter(f=>f.level==='unknown').length||0;
+   const title=checked?(attention.length?'Проверь рекомендации':unknown?'Есть непроверенные пункты':'Проверка завершена'):'Проверь ПК перед игрой';
+   const message=checked?(attention[0]?attention[0].title+' · '+attention[0].value:unknown?'Не удалось проверить пунктов · '+unknown:'По проверенным пунктам замечаний нет.'):'Boost проверит экран, питание и нагрузку. Настройки Windows останутся прежними.';
+   return '<section class="hero"><canvas class="landscape" aria-hidden="true"></canvas><div class="sky" aria-hidden="true"></div>'+
+    '<div class="over">'+icon('selfcheck')+(checked?'Диагностика · '+esc(clocks(scanAt)):'Первый шаг')+'</div><h2>'+esc(title)+'</h2><p>'+esc(message)+'</p>'+
+    actions(checked?link('selfcheck','Результаты проверки',true):localBtn('quick-scan',scanning?'Проверяем…':'Проверить ПК',true,scanning),localBtn('pick','Добавить игру',false,busy))+'</section>';
+  }
   const title=failed?'Проверь сеанс':lost?'Сеанс прерван':on?(owner?friendly(owner):m.processName||'Игровой режим'):selected?friendly(selected):!loaded?'Открываем Boost':libraryError?'Проверь библиотеку':'Добавь первую игру';
   const ready=m.phase==='off'&&m.supportsAuto;
-  const eyebrow=failed?'Ошибка режима':lost?'Восстановление':on?(m.partial?'Включён частично':'Режим включён'):selected?(ready&&enabled(selected)?'Автопрофиль включён':'Профиль игры'):'Мои игры';
+  const eyebrow=failed?'Ошибка режима':lost?'Восстановление':on?(m.partial?'Включён частично':'Режим включён'):selected?(skipLabel(selected)||(ready&&enabled(selected)?'Автопрофиль включён':'Профиль игры')):'Мои игры';
   const values=selected===activePath&&live&&!live.missing?live:null;
   const desc=failed?'Модуль работает, но не подтвердил состояние настроек.':lost?'Верни временные настройки перед следующей игрой.':on?(m.detail||'После сеанса Boost вернёт временные настройки.'):
     selected?[name(selected),values&&values.fps!==null?(values.fps?values.fps+' FPS':'Без лимита'):'',values?.gpu===2?'Производительный GPU':''].filter(Boolean).join('   ·   '):
@@ -205,10 +225,11 @@ window.playsinDesktop=(()=>{
   const title='<div class="headline"><h1>Обзор</h1><a class="hardware" href="#pc">'+icon('pc')+esc(hardware?[hardware.os,hardware.ram].join(' · '):hardwareError?'Мой ПК':'Читаем параметры ПК…')+'</a></div>';
   const list=paths.length?card('Мои игры',mini('library','В библиотеке · '+paths.length),paths.slice(0,3).map(p=>entry(p,true)).join('')+
    (paths.length<3?'<button class="add-row" data-local="pick" '+(busy?'disabled':'')+'>'+icon('plus')+'Добавить игру</button>':'')):
-   card('Быстрые действия','',rowlink('selfcheck','Диагностика','Проверить готовность ПК к игре')+rowlink('presets','Настройка Windows','Выбрать набор или отдельные блоки')+rowlink('history','История и откат','Посмотреть изменения'));
+   card('Быстрые действия','',rowlink('library','Настроить игру','Выбрать видеокарту и лимит кадров')+rowlink('presets','Настройка Windows','Игровой режим Windows, эффекты и ввод')+rowlink('history','История и возврат','Посмотреть изменения и вернуть настройки'));
   const warnings=scan?.filter(f=>f.level==='warn')||[];
-  const statusLine=scan?('Требуют внимания · '+warnings.length+'   /   '+clocks(scanAt)):'Проверить питание, экран и готовность к игре';
-  return title+overview()+alert(libraryError||modeError||hardwareError)+
+  const unknown=scan?.filter(f=>f.level==='unknown').length||0;
+  const statusLine=scan?((scanError?'Предыдущий замер · ':'')+'Требуют внимания · '+warnings.length+(unknown?'   /   Без данных · '+unknown:'')+'   /   '+clocks(scanAt)):'Проверить питание, экран и готовность к игре';
+  return title+overview()+matchPanel()+alert(libraryError||modeError||hardwareError)+
     '<div class="homegrid">'+list+pulsePanel()+'</div>'+
     (paths.length?'<div class="strip">'+rowlink('selfcheck','Диагностика',statusLine)+rowlink('history','История и откат','Проверить последние изменения')+'</div>':'');
  }
@@ -222,8 +243,15 @@ window.playsinDesktop=(()=>{
  }
  let modeDeferred=false;
  function updateMode(value){
+  const before=gameMode;
+  if(Array.isArray(value.skipNext))nextSkips=value.skipNext;
+  activeSkips=Array.isArray(value.skipActive)?value.skipActive:[];
   gameMode=value;footer();
-  if(['home','mode','mode-options','exit','updates'].includes(current))render();
+  if(value.phase==='on'){matchKey='';lastMatch=null}
+  if(value.phase==='recovery')observeFinished(value.sessionId,true);
+  if(['off','missing'].includes(value.phase))observeFinished(value.finishedSessionId||before.sessionId);
+  if(current==='library'&&!document.activeElement?.matches('.search input'))render();
+  if(['home','mode','mode-options','exit','updates','tools-update'].includes(current))render();
   if(current==='game'){
    if(document.activeElement?.matches('#local-fps,#local-gpu'))modeDeferred=true;
    else render();
@@ -244,20 +272,21 @@ window.playsinDesktop=(()=>{
   if(id==='mode-options')return optionsScreen();
   const controls=[];
   if(active||m.canStop)controls.push(localBtn('modeOff','Выключить режим',true,modePending));
-  else if(phase==='off')controls.push(localBtn('modeOn','Включить вручную',true,modePending));
+  else if(phase==='off'&&!m.unconfirmedReturn)controls.push(localBtn('modeOn','Включить вручную',true,modePending));
   if(phase==='recovery')controls.push(localBtn('recover','Восстановить и оставить выключенным',true,modePending));
-  controls.push(link('mode-options',phase==='missing'?'Установить модуль':o&&!m.supportsLists?'Обновить модуль':'Параметры режима',phase==='missing'));
+  controls.push(link('mode-options',phase==='missing'?'Установить модуль':'Параметры режима',phase==='missing'));
   return head('Игровой режим','Приложение следит за выбранными играми, пока открыто или свёрнуто в трей.')+
    '<div class="statebar">'+modeBadge()+sessionClock()+'<span>'+esc(m.automatic?'Автоматический сеанс':active?'Ручной сеанс':'BOOST')+'</span></div>'+
    (m.detail?note(m.detail):'')+
    (active?line('Активная игра',m.gamePath||m.autoPath||m.processName||'Ждём запуск игры…',m.processId?tag('PID '+m.processId):''):'')+
-   actions(...controls,localBtn('hide','Скрыть в трей'))+alert(modeError)+actionDetails(m)+
+   actions(...controls,localBtn('hide','Скрыть в трей'))+alert(modeError)+matchPanel()+actionDetails(m)+
+   (modeError||repairOutcome||moduleUpgrade(m)?repairControl():'')+
    section('Автопрофили',line('Включено для игр · '+automatic.length,m.autoDetail||'Настрой запуск в профиле игры.')+
     (m.detected?.length?line('Сейчас запущены',m.detected.map(gameName).join(', ')):'')+
     rowlink('library','Мои игры','Выбрать EXE и действия при запуске.'))+needPack();
  }
  function observed(){
-  return {gpu:live.gpu,fps:live.fps===null?null:String(live.fps),...live.options,eco:!!live.options.eco,closePrograms:live.options.closePrograms??null};
+  return {gpu:live.gpu,fps:live.fps===null?null:String(live.fps),...live.options,eco:!!live.options.eco,keepBrowsers:!!live.options.keepBrowsers,closePrograms:live.options.closePrograms??null};
  }
  // Only fields actually edited belong to a draft. Reloading a profile must
  // never turn a stale copy of an untouched field into a new write.
@@ -269,7 +298,7 @@ window.playsinDesktop=(()=>{
  function review(){
   const keys=conflicts(),now=observed();
   if(!keys.length)return '';
-  const labels={gpu:'GPU',fps:'FPS',enabled:'Автопрофиль',close:'Закрытие программ',power:'Питание',downloads:'Загрузки',closePrograms:'Список программ',eco:'EcoQoS'};
+  const labels={gpu:'GPU',fps:'FPS',enabled:'Автопрофиль',close:'Закрытие программ',power:'Питание',downloads:'Загрузки',closePrograms:'Список программ',eco:'EcoQoS',keepBrowsers:'Исключение браузеров'};
   const value=v=>Array.isArray(v)?v.join(', '):v===null?'общий список или нет данных':typeof v==='boolean'?(v?'вкл.':'выкл.'):String(v);
   return alert('Профиль изменился после ввода. Текущие значения · '+keys.map(k=>labels[k]+' '+value(now[k])).join(', ')+'. Проверь ввод или сбрось черновик.')+
    (keys.some(k=>now[k]===null)?'':actions(localBtn('keep-draft','Оставить мой ввод',false,busy)));
@@ -288,16 +317,16 @@ window.playsinDesktop=(()=>{
   const ok=!input||d.fps===String(live.fps)||(/^\d{1,4}$/.test(d.fps)&&Number(d.fps)<=1000);
   showBudget(input,ok);
   if(input)input.setAttribute('aria-invalid',String(!ok));
-  const dirty=Object.keys(payload()).length>1;
+  const body=payload(),dirty=Object.keys(body).length>1;
   const conflict=conflicts().length>0;
-  const emptyList=d.enabled&&d.close&&d.closePrograms?.length===0;
+  const emptyList=body.enabled&&d.close&&!(d.closePrograms??gameMode.options?.programs)?.length;
   if(!dirty&&ok&&!conflict&&!live.missing)drafts.delete(activePath);
   const b=document.querySelector('[data-local="apply"]');
   if(b)b.disabled=!dirty||!ok||conflict||emptyList;
   const panel=document.getElementById('draft-review');
   if(panel)panel.innerHTML=review();
   const h=document.getElementById('hint');
-  if(h)h.textContent=emptyList?'Выбери программы для закрытия.':!ok?'Введи целое число от 0 до 1000.':dirty?'Есть несохранённые изменения.':'';
+  if(h)h.textContent=emptyList?'Выбери программы в списке «Для этой игры» или отключи закрытие.':!ok?'Введи целое число от 0 до 1000.':dirty?'Есть несохранённые изменения.':'';
  }
  function game(){
   if(!activePath)return head('Профиль игры','Выбери игру в библиотеке.')+actions(link('library','Мои игры',true));
@@ -319,8 +348,8 @@ window.playsinDesktop=(()=>{
     '<div class="two editor">'+section('Постоянные настройки',
       line('Видеокарта',live.gpuNote||'Предпочтение Windows для этого EXE.',gpu)+fpsControls(fps,d,blocked)+
       (twins.length>1?alert('Профиль RTSS общий для всех файлов с именем '+name(activePath)+'. Таких игр в библиотеке · '+twins.length):''))+
-     section('На время игры',autoChoices+mini('mode-options','Параметры режима'))+'</div>'+
-    (d.enabled&&(!gameMode.supportsAuto||((d.eco||d.close&&d.closePrograms!=null)&&!gameMode.supportsLists))?note(gameMode.options?'Обнови игровой модуль для новых действий.':'Автопрофиль заработает после установки игрового модуля.')+
+     section('На время игры',autoChoices+skipControl(d)+mini('mode-options','Параметры режима'))+'</div>'+
+    (d.enabled&&(!gameMode.supportsAuto||((d.eco||d.close&&d.closePrograms!=null)&&!gameMode.supportsLists)||(d.eco&&d.keepBrowsers&&!gameMode.supportsBrowserExclusion))?note(gameMode.options?'Обнови игровой модуль для новых действий.':'Автопрофиль заработает после установки игрового модуля.')+
     '<div class="actions module-upgrade">'+link('mode-options',gameMode.options?'Обновить модуль':'Установить модуль')+'</div>'+needPack():'')+
     (d.enabled&&gameMode.supportsAuto&&!(d.power&&opts?.power||d.downloads&&opts?.downloads||d.close&&(d.closePrograms??opts?.programs)?.length||d.eco&&opts?.ecoPrograms?.length)?note('Пока включено только отслеживание игры. Выбери действия выше или подготовь их в параметрах режима.')+actions(link('mode-options','Параметры режима')):'')+
     '<div id="draft-review"></div><div class="savegroup">'+localBtn('apply','Применить изменения',true,true)+localBtn('discard','Сбросить ввод',false,busy)+
@@ -334,12 +363,15 @@ window.playsinDesktop=(()=>{
   const list=(logData?.items||[]).map(r=>r.category==='game'?{...r,category:'mode'}:r).filter(r=>filter==='all'||r.category===filter||r.outcome===filter);
   const tabs='<div class="tabs">'+Object.entries(categories).map(([k,v])=>'<button type="button" data-filter="'+k+'" aria-pressed="'+(k===filter)+'">'+v+'</button>').join('')+'</div>';
   return head('История изменений','Профили, сеансы и системные изменения на этом ПК.',localBtn('refresh-log',logBusy?'Читаем…':'Обновить',false,logBusy))+
-   alert(logError||logData?.warning)+tabs+
+   alert(logError||logData?.warning)+
+   '<section class="section return-paths"><h2>Что хочешь вернуть?</h2>'+
+    '<a class="linkrow" href="#presets" data-open-saved><div><h3>Настройки Windows</h3><p class="sub">Отдельные изменения из раздела Windows, включая питание.</p></div>'+icon('next')+'</a>'+
+    rowlink('library','Видеокарту или лимит кадров','Открой игру и найди «Возврат профиля».')+
+    line('Настройки из консоли','Только для наборов из BAT. Удалённые приложения и файлы не вернутся.',menu(4,'Общий откат в BAT'))+needPack()+'</section>'+tabs+
    (list.length?'<div class="timeline">'+list.slice(0,pageSize).map(r=>'<article><div><time>'+esc(clocks(r.at))+'</time>'+badge(categories[r.category]||'BOOST',r.outcome==='error'?'warn':'info')+'</div><div><h3>'+esc(r.title)+'</h3>'+
-    (r.game?'<p class="sub">'+esc(r.game)+'</p>':'')+'<p>'+esc(r.detail||'')+'</p>'+sessionExtra(r)+'</div></article>').join('')+'</div>':
+    (r.game?'<p class="sub">'+esc(r.game)+'</p>':'')+'<p>'+esc(r.summary?sessionLine(r):r.detail||'')+'</p>'+sessionExtra(r)+'</div></article>').join('')+'</div>':
     '<p class="empty">'+(logBusy?'Читаем события…':'Здесь пока нет событий.')+'</p>')+
-   actions(...(list.length>pageSize?[localBtn('more','Показать ещё')]:[]),menu(4,'Открыть общий откат в BAT'))+
-   '<p class="sub fine">Видеокарту и лимит FPS для отдельной игры можно вернуть в её профиле. Удалённые приложения и файлы общий откат не возвращает.</p>'+needPack();
+   (list.length>pageSize?actions(localBtn('more','Показать ещё')):'');
  }
  function diagnosticPage(){
   const labels={warn:'Проверить',info:'Подсказка',ok:'В порядке',unknown:'Нет данных'};
@@ -349,13 +381,15 @@ window.playsinDesktop=(()=>{
     alert(scanError)+(scanning?'<div class="running" role="status">Проверяем систему и игровые настройки…</div>':'')+
     (scan?stats([['Требуют внимания',count('warn')],['В порядке',count('ok')],['Без данных',count('unknown')],['Подсказки',count('info')]])+
       '<p class="sub fine">Последний замер · '+esc(clocks(scanAt))+'</p>'+
-      scan.map(f=>'<div class="finding">'+badge(labels[f.level],f.level)+'<div><h3>'+esc(f.title)+'</h3><p class="sub">'+esc(f.advice)+'</p></div><strong>'+esc(f.value)+'</strong></div>').join(''):
+      scan.map(f=>'<div class="finding">'+badge(labels[f.level],f.level)+'<div><h3>'+esc(f.title)+'</h3><p class="sub">'+esc(f.advice)+'</p>'+
+       (f.title==='Игровой модуль Boost'&&f.level!=='unknown'&&(f.level!=='ok'||moduleUpgrade(gameMode)||repairOutcome)?repairControl():'')+
+       (f.title==='Частота монитора'&&f.level==='warn'?mini('pc','Частоты мониторов'):'')+'</div><strong>'+esc(f.value)+'</strong></div>').join(''):
       line('Производительность','Загрузка процессора, доступная память, системный диск и частота монитора.')+
-      line('Готовность к игре','Питание, перезагрузка Windows, резервные копии, RTSS и файлы игр.'))+
-    actions(link('pc','Мой ПК'),menu(6,'Самопроверка BOOST в BAT'))+needPack();
+      line('Готовность к игре','Питание, перезагрузка Windows, резервные копии, игровой модуль Boost, RTSS и файлы игр.'))+
+    actions(link('pc','Мой ПК'),link('mode','Игровой режим'),menu(6,'Самопроверка BOOST в BAT'))+needPack()+supportPanel();
  }
  function actionDetails(m){
-  const labels={Power:'Питание',Downloads:'Загрузки',Close:'Программы',Rtss:'RTSS',Memory:'Память',Eco:'EcoQoS'};
+  const labels=actionNames;
   const items=Object.entries(m.actions||{});
   return items.length?section('Действия сеанса',items.map(([k,v])=>line(labels[k]||k,v)).join('')):'';
  }
@@ -363,7 +397,7 @@ window.playsinDesktop=(()=>{
   const t=Number(r.durationSeconds);
   const dur=Number.isFinite(t)&&t>=0&&r.durationSeconds!=null?'<p class="sub">Длительность · '+Math.floor(t/60)+' мин '+Math.floor(t%60)+' с</p>':'';
   const i=paths.findIndex(p=>p.toLowerCase()===r.game?.toLowerCase());
-  return dur+(r.events?.length?'<details data-detail="'+esc(r.sessionId)+'"><summary>Подробности сеанса</summary>'+r.events.map(e=>line(e.title,clocks(e.at)+(e.detail?' · '+e.detail:''))).join('')+'</details>':'')+
+  return dur+(r.events?.length?'<details data-detail="'+esc(r.sessionId)+'"><summary>Подробности сеанса</summary>'+summaryDetails(r.summary)+r.events.map(e=>line(e.title,clocks(e.at)+(e.detail?' · '+e.detail:''))).join('')+'</details>':'')+
     (i>=0?'<button class="mini" data-entry="'+i+'">Профиль игры'+icon('next')+'</button>':'');
  }
  function backupRow(kind,available){
@@ -397,7 +431,7 @@ window.playsinDesktop=(()=>{
    const version=gameMode.options?.version;
    return head('Обновления','Приложение '+appVersion+(version?'   /   Игровой модуль '+version:''))+
     (packInfo?.folder?'<p class="sub folder">'+esc(packInfo.folder)+'</p>':'')+
-    (gameMode.phase==='on'?alert('Сначала выключи игровой режим. Дождись возврата временных настроек перед обновлением.'):'')+
+    (updatesBlocked()?alert(gameMode.phase==='loading'?'Проверяем состояние игрового режима…':'Сначала заверши игровой сеанс и проверь возврат временных настроек.')+actions(link('mode','Игровой режим')):'')+
     section('Комплект Boost',line('Онлайн-обновление','Проверить версию и скачать новый комплект.',menu(13,'Проверить',true))+
      line('Локальный архив','Проверить скачанный ZIP без подключения к сети.',menu(17,'Выбрать ZIP')))+
     section('Установленные компоненты',line('Игровой модуль и откат','Обновить служебные скрипты без повторной настройки Windows.',menu(9,'Обновить скрипты')))+
@@ -408,6 +442,7 @@ window.playsinDesktop=(()=>{
  function refresh(){if(['home','pc','game','library','exit','mode','mode-options','updates','presets','history','rollback','selfcheck','after','checker','manual','memory','background','graphics','system','plan','result','tools-update'].includes(current))render()}
  function setLibrary(data,revision=packRevision){
   loaded=true;paths=data.paths;automatic=data.automatic;libraryError=data.warning||'';
+  if(Array.isArray(data.skipNext))nextSkips=data.skipNext;
   if(revision===packRevision){pack=data.pack;packInfo=data.packStatus||null}
   if(lastGame&&!paths.includes(lastGame)){lastGame='';remember('lastGame','')}
  }
@@ -430,7 +465,7 @@ window.playsinDesktop=(()=>{
  }
  async function runScan(){
   if(scanning)return;
-  scanning=true;scanError='';render();
+  scanning=true;scanError='';report=null;reportNotice='';render();
   try{scan=await request('diagnostics');scanAt=Date.now()}
   catch(e){scanError=(scan?'Показан предыдущий замер. ':'')+e.message}
   finally{scanning=false;refresh()}
@@ -439,14 +474,19 @@ window.playsinDesktop=(()=>{
   live={...data.values,options:data.options};
   automatic=automatic.filter(p=>p.toLowerCase()!==activePath.toLowerCase());
   if(data.options.enabled)automatic.push(activePath);
+  else {
+   nextSkips=nextSkips.filter(p=>p.toLowerCase()!==activePath.toLowerCase());
+   activeSkips=activeSkips.filter(p=>p.toLowerCase()!==activePath.toLowerCase());
+  }
  }
  async function readProfile(p){
   busy=true;activePath=p;lastGame=p;remember('lastGame',p);live=null;status='';
   if(current!=='game')location.hash='game';else render();
-  try{accept(await request('profile',{path:p}))}catch(e){status=e.message}
+  try{const data=await request('profile',{path:p});accept(data);status=data.warning||''}catch(e){status=e.message}
   finally{busy=false;refresh()}
  }
  function edit(e){
+  if(e.target.id==='filter-found'){findText=e.target.value;$('#found-list').innerHTML=foundRows();return}
   if(e.target.matches('.search input')){search=e.target.value;$('#game-list').innerHTML=listGames();return}
   if(!live||busy||current!=='game')return;
   const input=e.target,d=draft(),key=input.dataset.auto;
@@ -472,7 +512,7 @@ window.playsinDesktop=(()=>{
  document.addEventListener('change',e=>{if(e.target.id==='local-gpu')edit(e)});
  async function apply(action){
   const restore=action.startsWith('restore-'),kind=action.split('-')[1];
-  const body=restore?{path:activePath,kind,['old'+kind]:live[kind.toLowerCase()]}:payload();
+  const body=restore?{path:activePath,kind,['old'+kind]:live[kind.toLowerCase()],original:live[kind.toLowerCase()+'Restore']?.original}:payload();
   busy=true;status='';render();
   try{
    const r=await request(restore?'restore':'apply',body);
@@ -508,6 +548,16 @@ window.playsinDesktop=(()=>{
   }
   const el=e.target.closest('[data-local],[data-entry],[data-filter]');if(!el||el.disabled)return;
   const action=el.dataset.local;
+  if(action==='find-games'){await findGames();return}
+  if(action==='cancel-find'||action==='dismiss-find'){await cancelFind();return}
+  if(action==='skip-next'){await toggleSkip();return}
+  if(action==='repair-mode'){await repair();return}
+  if(action==='dismiss-match'){lastMatch=null;render();return}
+  if(['preview-report','copy-report','close-report'].includes(action)){await supportAction(action);return}
+  if(action==='screen-settings'){
+   try{await request('screenSettings')}catch{notice='В Windows открой «Система → Дисплей → Расширенный дисплей».';render()}
+   return;
+  }
   if(el.dataset.filter){filter=el.dataset.filter;pageSize=40;render();return}
   if(action==='refresh-log'){await loadLog();return}
   if(action==='more'){pageSize+=40;render();return}
@@ -516,9 +566,10 @@ window.playsinDesktop=(()=>{
   if(action==='refresh-options'){await getOptions(true);return}
   if(action==='reset-options'){moduleTouched=false;moduleDraft=newOptions(moduleInfo);moduleProblem='';moduleMessage='';render();return}
   if(action==='refresh-tuning'){await loadTuning();return}
-  if(action==='discard-tuning'){tuneDraft.clear();tuneError='';tuneFeedback='';render();return}
+  if(action==='discard-tuning'){discardTuning();render();return}
   if(action==='apply-tuning'){await saveTuning();return}
-  if(action==='scan'){await runScan();return}
+  if(action==='quick-scan')location.hash='selfcheck';
+  if(action==='scan'||action==='quick-scan'){await runScan();return}
   if(action==='hide'){try{await request('close')}catch(e){notice=e.message;render()}return}
   if(action==='exit'){native.postMessage({id:++serial,action:'exit'});return}
   if(action==='license'){
@@ -534,7 +585,7 @@ window.playsinDesktop=(()=>{
   if(['modeOn','modeOff','recover'].includes(action)){
    if(modePending)return;
    el.disabled=true;modePending=true;modeError='';
-   try{gameMode=await request(action)}catch(e){modeError=e.message}
+   try{updateMode(await request(action))}catch(e){modeError=e.message}
    finally{modePending=false;footer();refresh()}
    return;
   }
@@ -548,11 +599,14 @@ window.playsinDesktop=(()=>{
   if(el.hasAttribute('data-entry')){await readProfile(paths[+el.dataset.entry]);return}
   if(action==='read'){await readProfile(activePath);return}
   if(action==='discard'){drafts.delete(activePath);status='';render();return}
-  if(['pick','relocate','forget'].includes(action)){
+  if(['pick','relocate','forget'].includes(action)||action?.startsWith('found-')||action?.startsWith('folder-')){
    busy=true;libraryError='';
    try{
-    const r=await request(action,{path:activePath});if(!r)return;
-    if(action!=='pick')drafts.delete(activePath);
+    const folder=action.startsWith('folder-'),added=folder||action.startsWith('found-');
+    const path=added?(folder?found?.unrecognized:found?.items)?.[Number(action.split('-')[1])]?.path:activePath;
+    if(added&&!path)throw new Error('Обнови результаты поиска.');
+    const r=await request(folder?'pickFolder':added?'addFound':action,{path});if(!r)return;
+    if(!added&&action!=='pick')drafts.delete(activePath);
     search='';
     setLibrary(r.library);
     if(r.path)await readProfile(r.path);
@@ -562,7 +616,11 @@ window.playsinDesktop=(()=>{
   }
   if(live&&(action==='apply'||action?.startsWith('restore-')))await apply(action);
  });
- window.addEventListener('hashchange',()=>{notice='';if(['#history','#rollback'].includes(location.hash))loadLog()});
+ window.addEventListener('hashchange',()=>{
+  notice='';report=null;reportNotice='';
+  if(findingGames&&location.hash!=='#library')cancelFind();
+  if(['#history','#rollback'].includes(location.hash))loadLog();
+ });
  window.addEventListener('DOMContentLoaded',()=>{
   attachWindowControls();
   request('gameMode').then(updateMode).catch(e=>updateMode({phase:'error',detail:e.message,options:null}));
@@ -579,7 +637,7 @@ window.playsinDesktop=(()=>{
    if(['selfcheck','after','checker'].includes(id))return diagnosticPage();
    if(['updates','tools-update','presets','manual','memory','background','graphics','system','plan','result'].includes(id))return tools(id);
    if(id==='exit')return head('Завершить работу?','Скрой окно в трей, чтобы сохранить наблюдение за играми.')+
-     actions(localBtn('exit',gameMode.canStop||gameMode.phase==='on'?'Выключить режим и выйти':'Выйти из playsin boost',true,['starting','stopping','recovering','transition'].includes(gameMode.phase)),localBtn('hide','Скрыть в трей'));
+     actions(localBtn('exit',gameMode.canStop||gameMode.phase==='on'?'Выключить режим и выйти':'Выйти из playsin boost',true,['starting','stopping','recovering','transition','repairing'].includes(gameMode.phase)),localBtn('hide','Скрыть в трей'));
   },
   afterRender(id){
    modeDeferred=false;
@@ -597,6 +655,8 @@ window.playsinDesktop=(()=>{
    document.documentElement.classList.toggle('playing',gameMode.phase==='on');
    footer();resumePulse();syncClock();landscape();
    if(notice)document.querySelector('.sheet').insertAdjacentHTML('afterbegin','<p data-notice role="status" class="notice">'+esc(notice)+'</p>');
+   if(!document.getElementById('support-report')&&(document.querySelector('.sheet .notice[role="alert"]')||id==='game'&&status||id==='mode'&&gameMode.phase==='error'))
+    document.querySelector('.sheet').insertAdjacentHTML('beforeend',supportPanel());
    if(id==='about')document.querySelector('.sheet').insertAdjacentHTML('beforeend',actions(localBtn('license','Лицензии компонентов'))+'<pre class="notices" id="notices"></pre>');
   }
  };

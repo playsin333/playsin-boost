@@ -39,6 +39,7 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
         if(['modeOff','modeOn','recover'].includes(action))mode.phase=action==='modeOn'?'on':'off';
         if(action==='apply'&&!window.cancel) {
           for(const k of ['GPU','FPS'])if(k in msg) {
+             profile.values[k.toLowerCase()+'Restore']={original:profile.values[k.toLowerCase()]};
              profile.values[k.toLowerCase()]=msg[k];
              profile.values[k.toLowerCase()+'Backup']=true;
           }
@@ -50,7 +51,7 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
         }
         if(action==='profile'){
           profile.values.missing=path===paths[2];
-          if(profile.values.missing){profile.values.gpuBackup=true;profile.values.fps=null;}
+          if(profile.values.missing){profile.values.gpuBackup=true;profile.values.gpuRestore={original:1};profile.values.fps=null;}
         }
         const result={system:{os:'Windows 11',ram:'16 ГБ',gpu:'AMD',cpu:'CPU',display:'1920 × 1080',drive:'C:',free:'15 ГБ'},
           library,windowState:false,profile,apply:window.cancel?null:profile,restore:profile,history,diagnostics,

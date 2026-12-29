@@ -9,7 +9,7 @@ $exe = Join-Path $directory 'NativeRegressionTests.exe'
 try {
     $argsList = @('/nologo','/target:exe','/platform:x64','/optimize+','/utf8output','/codepage:65001','/r:System.Windows.Forms.dll','/r:System.Management.dll','/r:System.Web.Extensions.dll',"/out:$exe")
     if ($Baseline) { $argsList += '/define:BASELINE' }
-    foreach ($src in 'AutomaticMode.cs','InstalledGameMode.cs','Library.cs','Diagnostics.cs') {
+    foreach ($src in 'AutomaticMode.cs','InstalledGameMode.cs','Library.cs','Diagnostics.cs','ModuleReadiness.cs','Power33.cs','TuneItem.cs','TuneJournal.cs','Graphics33.cs') {
         $argsList += Join-Path $Source $src
     }
     $argsList += Join-Path $PSScriptRoot 'NativeRegressionTests.cs'

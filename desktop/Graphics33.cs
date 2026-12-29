@@ -272,35 +272,48 @@ internal static class Graphics33
 
     internal static uint Highest(Mode current,IEnumerable<Mode> modes)
     {
-        if(current.width==0 || current.height==0)return 0;
-        uint max=0;
-        foreach(var m in modes)
-            if(m.width==current.width && m.height==current.height && m.bits==current.bits &&
-               (m.flags&2)==0 && m.hz>1)max=Math.Max(max,m.hz);
-        return max;
+        return Rates(current,modes).DefaultIfEmpty(0u).Max();
+    }
+    internal static uint[] Rates(Mode current,IEnumerable<Mode> modes)
+    {
+        if(current.width==0||current.height==0)return new uint[0];
+        return modes.Where(m=>m.width==current.width&&m.height==current.height&&m.bits==current.bits&&
+            (m.flags&2)==0&&m.hz>1).Select(m=>m.hz).Distinct().OrderBy(x=>x).ToArray();
     }
 
-    internal static object[] Displays()
+    internal sealed class DisplayInfo
+    {
+        public string name {get;set;}
+        public string device {get;set;}
+        public uint width {get;set;}
+        public uint height {get;set;}
+        public uint hz {get;set;}
+        public uint maxHz {get;set;}
+        public uint[] rates {get;set;}
+        public bool primary {get;set;}
+    }
+    internal static DisplayInfo[] Displays()
     {
         var panels=Panels();
         var screens=Screen.AllScreens;
         foreach(var s in screens)
             if(!panels.Any(p=>String.Equals(p.device,s.DeviceName,StringComparison.OrdinalIgnoreCase)))
                 panels.Add(new Panel{device=s.DeviceName});
-        var list=new List<object>();
+        var list=new List<DisplayInfo>();
         foreach(var p in panels)
         {
             var current=new Mode{size=220};
             if(!EnumDisplaySettingsW(p.device,-1,ref current))current=new Mode();
             bool primary=screens.Any(s=>s.Primary&&String.Equals(p.device,s.DeviceName,StringComparison.OrdinalIgnoreCase));
             uint hz=p.hz>1?p.hz:current.hz>1?current.hz:0;
-            uint max=Highest(current,Modes(p.device));
+            var rates=Rates(current,Modes(p.device));
+            uint max=rates.DefaultIfEmpty(0u).Max();
             // Clones can have different scan-out timings. The mode list of their
             // shared source cannot establish the maximum for each physical panel.
             if(max>1 && max+1==hz)max=hz;
             if(max<hz || panels.Count(other=>other.device==p.device)>1)max=0;
-            list.Add(new {name=String.IsNullOrWhiteSpace(p.name)?"Монитор "+(list.Count+1):p.name,
-                device=p.device,width=current.width,height=current.height,hz,maxHz=max,primary});
+            list.Add(new DisplayInfo{name=String.IsNullOrWhiteSpace(p.name)?"Монитор "+(list.Count+1):p.name,
+                device=p.device,width=current.width,height=current.height,hz=hz,maxHz=max,primary=primary,rates=max>1?rates:new uint[0]});
         }
         return list.ToArray();
     }

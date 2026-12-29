@@ -26,18 +26,6 @@ internal static partial class Diagnostics
     }
     [DllImport("kernel32.dll")] private static extern bool GlobalMemoryStatusEx(ref MemoryStatus data);
 
-    // DEVMODEW fields needed for current and supported display modes.
-    [StructLayout(LayoutKind.Explicit,Size=220)]
-    private struct DisplayMode
-    {
-        [FieldOffset(68)] public ushort Size;
-        [FieldOffset(172)] public uint Width;
-        [FieldOffset(176)] public uint Height;
-        [FieldOffset(184)] public uint Hz;
-    }
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
-    private static extern bool EnumDisplaySettings(string name,int index,ref DisplayMode mode);
-
     internal static Finding Result(string level,string value,string advice)
     {
         return new Finding{level=level,value=value,advice=advice};
@@ -56,16 +44,16 @@ internal static partial class Diagnostics
         return Result(low?"warn":"ok",current+" Гц из "+maximum,
             low?"При этом разрешении доступна более высокая частота. Проверь «Дисплей → Расширенный дисплей» и ограничения подключения.":"Основной монитор использует доступную частоту с учётом округления.");
     }
-    private static Finding Display()
+    internal static Finding Display(IEnumerable<Graphics33.DisplayInfo> displays)
     {
-        var mode=new DisplayMode{Size=220};
-        string screen=Screen.PrimaryScreen.DeviceName;
-        if(!EnumDisplaySettings(screen,-1,ref mode))throw new IOException();
-        uint highest=mode.Hz;
-        var test=new DisplayMode{Size=220};
-        for(int i=0;i<2000&&EnumDisplaySettings(screen,i,ref test);i++)
-            if(test.Width==mode.Width&&test.Height==mode.Height)highest=Math.Max(highest,test.Hz);
-        return Refresh(mode.Hz,highest);
+        var primary=displays.Where(d=>d.primary).ToArray();
+        if(primary.Length!=1||primary[0].hz<2||primary[0].maxHz<primary[0].hz)
+            return Result("unknown","Нет сравнения","Не удалось определить максимум для основного экрана. Проверь частоты в разделе «Мой ПК».");
+        var panel=primary[0];
+        var finding=Refresh(panel.hz,panel.maxHz);
+        if(!String.IsNullOrWhiteSpace(panel.name))finding.value=panel.name+" · "+finding.value;
+        if(finding.level=="warn")finding.advice+=" Более высокая частота делает движение плавнее, но может быстрее расходовать батарею. FPS игры зависит и от её настроек.";
+        return finding;
     }
     internal static bool Running(string name)
     {
@@ -85,11 +73,23 @@ internal static partial class Diagnostics
         return Result(load>=90?"warn":"ok",load+"% занято",load>=90?
             "Высокая нагрузка в момент проверки. Повтори замер в простое и отсортируй процессы по ЦП в диспетчере задач.":"Средняя загрузка за полсекунды по счётчикам Windows.");
     }
-    private static Finding Processor()
+    internal static Finding ProcessorTrend(Func<Finding> read)
+    {
+        var first=read();
+        if(first.level!="warn")return first;
+        var second=read();
+        var last=read();
+        if(last.level=="unknown"||second.level=="unknown")return Result("unknown","Нет данных","Проверить длительность нагрузки не удалось. Повтори проверку.");
+        if(second.level=="warn"&&last.level=="warn")return Result("warn",last.value,
+            "Нагрузка держалась на уровне 90% и выше три замера подряд. Повтори проверку в простое и отсортируй процессы по ЦП в диспетчере задач.");
+        return last.level=="warn"?Result("info",last.value,"Нагрузка менялась во время проверки. Повтори замер в простое."):
+            Result("ok",last.value,"Нагрузка уже снизилась. Высокое значение при первом замере было кратковременным.");
+    }
+    private static Finding Processor(CancellationToken cancel)
     {
         ulong i0,k0,u0,i1,k1,u1;
         if(!GetSystemTimes(out i0,out k0,out u0))throw new IOException();
-        Thread.Sleep(500);
+        if(cancel.WaitHandle.WaitOne(500))cancel.ThrowIfCancellationRequested();
         if(!GetSystemTimes(out i1,out k1,out u1))throw new IOException();
         return ProcessorSample(checked(i1-i0),checked(k1-k0),checked(u1-u0));
     }
@@ -106,14 +106,26 @@ internal static partial class Diagnostics
         try
         {
             var data=BoostStateValidator.Read(root,true);
-            if(data==null)return Result("info","Нет установки","Резервная копия появится после установки модуля или настройки Windows.");
-            if((bool)data["RolledBack"])return Result("info","Откат выполнен","Активных настроек из последнего запуска нет.");
+            if(data==null)return Result("info","Нет общего снимка","Общий снимок появится после установки модуля или настройки из консоли. У окна Windows и профилей игр свои копии.");
+            if((bool)data["RolledBack"])return Result("info","Общий откат выполнен","Это относится только к консольному набору. Настройки из окна Windows и профили игр возвращаются отдельно.");
             if(data.ContainsKey("RunStatus")&&new[]{"Applying","Prepared","Failed"}.Contains(Convert.ToString(data["RunStatus"])))
                 return Result("warn","Запуск не завершён","Если настройка уже закрыта, проверь последний блок в журнале и доступность отката.");
             return Result("ok","Файлы читаются","Проверены состояние и копия реестра. Данные нового формата сверены с общим снимком. Текущие значения Windows не проверялись.");
         }
         catch(UnauthorizedAccessException){throw;}
         catch(Exception){return Result("warn","Проверь копии","Не запускай настройку повторно. Сохрани папку PLAYSIN333 и открой пункт 4 в BAT для проверки восстановления.");}
+    }
+    internal static Finding WindowBackup(Func<TuneBackup[]> read)
+    {
+        try
+        {
+            var records=read();
+            if(records.Length==0)return Result("info","Нет записей","В разделе Windows пока нечего возвращать. Копии GPU и FPS находятся в профилях игр.");
+            int pending=records.Count(b=>b.pending);
+            if(pending>0)return Result("warn","Не подтверждено · "+pending,"Если применение завершено, обнови список в разделе «Windows → Возврат» и проверь незавершённые изменения.");
+            return Result("ok","Сохранено · "+records.Length,"Копии отдельных параметров читаются. Для сравнения с текущими значениями открой «Windows → Возврат».");
+        }
+        catch(Exception){return Result("warn","Проверь копии","Не меняй параметры повторно. Сохрани windows-v1.json и его копию .bak в папке %LOCALAPPDATA%\\playsin boost.");}
     }
     internal static Finding Library(string[] paths,string warning)
     {
@@ -123,12 +135,13 @@ internal static partial class Diagnostics
         return paths.Length==0?Result("info","Пока пусто","Добавь EXE в «Мои игры», чтобы настроить профиль."):
             Result("ok","Доступно · "+paths.Length,"Все файлы из библиотеки найдены.");
     }
-    internal static List<Finding> Scan(string[] paths,string systemRoot,string libraryWarning="")
+    internal static List<Finding> Scan(string[] paths,string systemRoot,string libraryWarning,Func<TuneBackup[]> readBackups,Func<ModeState> readMode,CancellationToken cancel=default(CancellationToken))
     {
         var results=new List<Finding>();
         Action<string,Func<Finding>> check=(name,read)=>{
+            cancel.ThrowIfCancellationRequested();
             Finding f;
-            try {f=read();}catch(Exception){f=Result("unknown","Нет данных","Проверка недоступна. Повтори позже или проверь вручную.");}
+            try {f=read();}catch(OperationCanceledException){throw;}catch(Exception){f=Result("unknown","Нет данных","Проверка недоступна. Повтори позже или проверь вручную.");}
             f.title=name;results.Add(f);
         };
         check("Оперативная память",()=>{
@@ -137,9 +150,9 @@ internal static partial class Diagnostics
             return Result(mem.Load>=90?"warn":"ok",mem.Load+"% занято · "+Math.Round(mem.Available/1073741824d,1)+" ГБ доступно",
                 mem.Load>=90?"Закрой ненужные тяжёлые программы и повтори проверку. Сверь расход памяти в диспетчере задач.":"Память системы в момент проверки.");
         });
-        check("Процессор",Processor);
+        check("Процессор",()=>ProcessorTrend(()=>Processor(cancel)));
         check("Системный диск",()=>{var d=new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory));return Disk(d.AvailableFreeSpace,d.TotalSize);});
-        check("Частота монитора",Display);
+        check("Частота монитора",()=>Display(Graphics33.Displays()));
         check("Питание",()=>{
             var ac=SystemInformation.PowerStatus.PowerLineStatus;
             if(ac==PowerLineStatus.Unknown)throw new IOException();
@@ -147,7 +160,9 @@ internal static partial class Diagnostics
                 Result("info","От батареи","Подключи зарядное устройство для игровой схемы питания.");
         });
         check("Обновления Windows",Restart);
-        check("Восстановление BOOST",()=>Backup(systemRoot));
+        check("Общий откат BAT",()=>Backup(systemRoot));
+        check("Возврат настроек Windows",()=>WindowBackup(readBackups));
+        check("Игровой модуль Boost",()=>ModuleReadiness.Check(readMode()));
         check("RTSS",()=>Running("RTSS")?Result("ok","Процесс запущен","Проверь личный лимит в профиле нужной игры."):
             Result("info","Не запущен","Для лимита через RTSS запусти RivaTuner Statistics Server. Другие ограничители работают отдельно."));
         check("Библиотека игр",()=>Library(paths,libraryWarning));

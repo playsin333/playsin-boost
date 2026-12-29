@@ -57,6 +57,8 @@ internal static class LibraryTests
         {
             string data=Path.Combine(root,"playsin boost"),system=Path.Combine(root,"PLAYSIN333");
             TestProfiles(root,data,system);
+            TestSkipNext(root,system);
+            TestBusySnapshot(root);
             TestHistory(data,system);
             TestDiagnostics(system);
 #if WITH_PULSE
@@ -152,6 +154,103 @@ internal static class LibraryTests
         Check(library.AutoProfiles().Length==0,"profiles not in library cannot launch");
     }
 
+    private static GameProcessScan Running(string path,int pid,long created)
+    {
+        var scan=new GameProcessScan();
+        if(path==null)scan.uncertain.Add(pid);
+        else scan.paths.Add(pid,path);
+        if(created>0)scan.started.Add(pid,created);
+        return scan;
+    }
+
+    private static void TestSkipNext(string root,string system)
+    {
+        string folder=Path.Combine(root,"Skip");
+        string a=Game(folder,"A"),b=Game(folder,"B"),moved=Game(folder,"C");
+        string data=Path.Combine(folder,"Data"),file=Path.Combine(data,"profiles.json");
+        var games=new GameLibrary(data,system);
+        games.ChangePath(null,a);
+        games.ChangePath(null,b);
+        Raises<InvalidDataException>(()=>games.SetSkipNext(a,true,100),"skip requires saved auto opt-in");
+        games.Set(a,new GamePreferences{enabled=true,power=true,close=true,closePrograms=new[]{"Spotify"}});
+        games.Set(b,new GamePreferences{enabled=true});
+        games.SetSkipNext(a.ToUpperInvariant(),true,100);
+        games.SetSkipNext(a,true,140);
+        games=new GameLibrary(data,system);
+        var profiles=games.AutoProfiles();
+        Check(profiles[0].Skip.after==100&&profiles[1].Skip==null&&profiles[0].Power&&profiles[0].ClosePrograms[0]=="Spotify","pending state survives restart, idempotent and path-specific");
+        var view=json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(json.Serialize(games.Snapshot(false)));
+        Check(json.Serialize(view["skipNext"])==json.Serialize(new[]{a}),"library snapshot exposes queued skip");
+        games.Set(a,new GamePreferences{enabled=true,downloads=true});
+        profiles=games.AutoProfiles();
+        Check(profiles[0].Skip.after==100&&profiles[0].Downloads,"editing options preserves queued skip");
+        string initial=File.ReadAllText(file);
+        var scan=Running(null,7,150);
+        var off=new ModeState{phase="off",supportsAuto=true};
+        var mode=new AutomaticMode();
+        profiles=games.ObserveSkips(profiles,scan);
+        Check(mode.ObserveScan(off,profiles,scan)==null&&File.ReadAllText(file)==initial,"unknown path does not consume");
+        scan=Running(a,7,0);
+        profiles=games.ObserveSkips(profiles,scan);
+        Check(mode.ObserveScan(off,profiles,scan)==null&&File.ReadAllText(file)==initial,"unknown start time cannot consume or run");
+        scan=Running(a,7,90);
+        profiles=games.ObserveSkips(profiles,scan);
+        Check(mode.ObserveScan(off,profiles,scan)==profiles[0]&&File.ReadAllText(file)==initial,"already running game is unaffected");
+        scan=Running(a,7,160);
+        scan.paths.Add(8,b);scan.started.Add(8,160);
+        profiles=games.ObserveSkips(profiles,scan);
+        Check(profiles[0].Skip.after==0&&mode.ObserveScan(off,profiles,scan)==profiles[1],"new launch with reused PID is skipped without suppressing a same-name game");
+        mode.Describe(off);
+        Check(off.skipActive.SequenceEqual(new[]{a}),"only the confirmed path is marked skipped");
+        string consumed=File.ReadAllText(file);
+        games=new GameLibrary(data,system);
+        profiles=games.AutoProfiles();
+        mode=new AutomaticMode();
+        for(int i=0;i<3;i++)
+        {
+            scan=Running(a,7,160);
+            profiles=games.ObserveSkips(profiles,scan);
+            Check(mode.ObserveScan(off,profiles,scan)==null&&File.ReadAllText(file)==consumed,"tray restart/repeated tick maintains skip without writing");
+        }
+        scan=Running(a,9,180);
+        scan.uncertain.Add(7);
+        profiles=games.ObserveSkips(profiles,scan);
+        Check(mode.ObserveScan(off,profiles,scan)==null&&File.ReadAllText(file)==consumed,"unreadable skipped PID prevents a second instance from stealing the session");
+        scan=Running(a,7,160);
+        scan.paths[9]=a; scan.started[9]=180;
+        profiles=games.ObserveSkips(profiles,scan);
+        scan=Running(a,9,180);
+        profiles=games.ObserveSkips(profiles,scan);
+        Check(mode.ObserveScan(off,profiles,scan)==null,"overlapping instances share one skipped run");
+        games.SetSkipNext(a,true,210);
+        var stale=games.AutoProfiles();
+        games.SetSkipNext(a,false,211);
+        Raises<InvalidOperationException>(()=>games.ObserveSkips(stale,Running(a,9,230)),"stale scan cannot undo cancellation");
+        profiles=games.AutoProfiles();
+        scan=Running(a,9,180);
+        profiles=games.ObserveSkips(profiles,scan);
+        Check(mode.ObserveScan(off,profiles,scan)==null,"cancelling next skip never starts the current skipped run");
+        scan=Running(a,9,230);
+        profiles=games.ObserveSkips(profiles,scan);
+        Check(profiles[0].Skip==null&&mode.ObserveScan(off,profiles,scan)==profiles[0],"next process starts normally");
+        games.SetSkipNext(a,true,250);
+        profiles=games.AutoProfiles();
+        using(var held=File.Open(Path.Combine(data,"library.json.lock"),FileMode.OpenOrCreate,FileAccess.Write,FileShare.None))
+            Raises<IOException>(()=>games.ObserveSkips(profiles,Running(a,10,260)),"locked store does not publish an in-memory consumption");
+        Check(games.Get(a).skip.after==250,"skip remains queued after storage failure");
+        games.Set(a,new GamePreferences{enabled=false});
+        Check(games.Get(a).skip==null,"explicit opt-out clears skip");
+        games.Set(a,new GamePreferences{enabled=true});
+        games.SetSkipNext(a,true,280);
+        games.ChangePath(a,moved);
+        Check(games.Get(moved).skip==null&&!games.Get(moved).enabled,"relocation drops path-specific skip");
+        games.Set(moved,new GamePreferences{enabled=true});
+        games.SetSkipNext(moved,true,300);
+        games.ChangePath(moved,null);
+        games.ChangePath(null,moved);
+        Check(games.Get(moved).skip==null,"removal and re-add cannot revive a skip");
+    }
+
     private static void TestHistory(string data,string system)
     {
         var library=new GameLibrary(data,system);
@@ -177,8 +276,69 @@ internal static class LibraryTests
         Check(History(library).items.Single().title=="Console","invalid timestamps ignored with a warning");
     }
 
+    private static void TestBusySnapshot(string root)
+    {
+        string file=Path.Combine(root,"busy.json"),backup=file+".bak",next=file+".incoming";
+        foreach(string held in new[]{file,backup})
+        {
+            File.WriteAllText(file,"previous");File.WriteAllText(backup,"old");File.WriteAllText(next,"new");
+            int retries=0;
+            using(var reader=File.Open(held,FileMode.Open,FileAccess.Read,FileShare.Read))
+                GameLibrary.ReplaceSnapshot(next,file,backup,delay=>{retries++;reader.Dispose();});
+            Check(retries>=1&&retries<=3&&File.ReadAllText(file)=="new"&&File.ReadAllText(backup)=="previous","brief reader released on "+Path.GetFileName(held));
+        }
+        File.WriteAllText(next,"candidate");
+        int waits=0;
+        using(var reader=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read))
+            Raises<IOException>(()=>GameLibrary.ReplaceSnapshot(next,file,backup,delay=>{waits++;}),"permanently locked journal");
+        Check(waits==3&&File.ReadAllText(file)=="new"&&File.ReadAllText(backup)=="previous","bounded retries preserve both files");
+        int changed=0;
+        using(var reader=File.Open(backup,FileMode.Open,FileAccess.Read,FileShare.Read))
+            Raises<IOException>(()=>GameLibrary.ReplaceSnapshot(next,file,backup,delay=>{
+                changed++;reader.Dispose();File.WriteAllText(file,"changed by another editor");
+            }),"do not replace a changed destination");
+        Check(changed==1&&File.ReadAllText(file)=="changed by another editor","stop on external edit during wait");
+        File.Delete(next);
+    }
+
+    private static void TestReadiness()
+    {
+        var id=Guid.NewGuid().ToString("D");
+        var config=new GameConfiguration{power=true,PowerScheme=id};
+        var mode=new ModeState{phase="off",supportsAuto=true,options=config};
+        var checkedKeys=new System.Collections.Generic.List<string>();
+        Func<string,ModuleReadiness.Status> ready=k=>{checkedKeys.Add(k);return ModuleReadiness.Status.Available;};
+        int schemes=0;
+        var ok=ModuleReadiness.Inspect(mode,ready,scope=>{schemes++;return scope==id;});
+        Check(ok.level=="ok"&&schemes==1&&String.Join(",",checkedKeys)=="game,auto,gamereset","checks three scheduled tasks and the configured plan");
+        var missing=ModuleReadiness.Inspect(mode,k=>k=="auto"?ModuleReadiness.Status.Missing:ModuleReadiness.Status.Available,s=>true);
+        Check(missing.level=="warn"&&missing.advice.Contains("Автозапуск")&&!missing.advice.Contains("Ручной"),"missing auto task named independently");
+        var disabled=ModuleReadiness.Inspect(mode,k=>k=="gamereset"?ModuleReadiness.TaskState(1):ModuleReadiness.TaskState(4),s=>true);
+        Check(disabled.level=="warn"&&disabled.advice.Contains("Восстановление")&&disabled.advice.Contains("отключено"),"disabled recovery task");
+        Check(Enumerable.Range(2,3).All(k=>ModuleReadiness.TaskState(k)==ModuleReadiness.Status.Available)&&
+            ModuleReadiness.TaskState(0)==ModuleReadiness.Status.Unknown&&ModuleReadiness.TaskState(99)==ModuleReadiness.Status.Unknown,"task state values");
+        var denied=ModuleReadiness.Inspect(mode,k=>{throw new UnauthorizedAccessException();},s=>true);
+        Check(denied.level=="unknown"&&denied.advice.Contains("нет доступа")&&!denied.advice.Contains("отсутствует"),"access denied does not imply missing task");
+        var partial=ModuleReadiness.Inspect(mode,k=>{throw new System.IO.IOException();},s=>{throw new System.ComponentModel.Win32Exception(2);});
+        Check(partial.level=="warn"&&partial.advice.Contains("Схема питания")&&partial.advice.Contains("нет данных"),"known missing power scheme alongside uncertain tasks");
+        config.PowerScheme="placeholder";
+        Check(ModuleReadiness.Inspect(mode,ready,Power33.SchemeAvailable).level=="warn","nonempty placeholder is not proof of a plan");
+        config.power=false;
+        Check(ModuleReadiness.Inspect(mode,ready,s=>{throw new Exception();}).level=="ok","no probe for an unused plan");
+        mode.supportsAuto=false;checkedKeys.Clear();
+        Check(ModuleReadiness.Inspect(mode,ready,s=>false).level=="info"&&checkedKeys.SequenceEqual(new[]{"game"}),"legacy installation only requires manual task");
+        var absent=new ModeState{phase="missing"};
+        Check(ModuleReadiness.Inspect(absent,k=>ModuleReadiness.Status.Missing,s=>false).level=="info","not installed is optional");
+        var leftovers=ModuleReadiness.Inspect(absent,k=>k=="game"?ModuleReadiness.Status.Available:ModuleReadiness.Status.Missing,s=>false);
+        Check(leftovers.level=="warn"&&leftovers.advice.Contains("Ручной запуск")&&!leftovers.advice.Contains("Автозапуск"),"orphaned manual task reported when the module directory is missing");
+        Check(ModuleReadiness.Inspect(absent,k=>ModuleReadiness.Status.Denied,s=>false).level=="unknown","do not mistake blocked queries for a clean removal");
+        Check(ModuleReadiness.Check(new ModeState{phase="off",unconfirmedReturn=true,detail="pending"}).advice=="pending","recovery warning takes priority");
+        Check(!json.Serialize(config).Contains("placeholder"),"the power identifier stays internal");
+    }
+
     private static void TestDiagnostics(string system)
     {
+        TestReadiness();
         const long gb=1073741824L;
         Check(Diagnostics.Disk(9*gb,100*gb).level=="warn"&&Diagnostics.Disk(10*gb,100*gb).level=="ok","disk threshold at ten percent");
         Check(Diagnostics.Disk(19*gb,1000*gb).level=="warn"&&Diagnostics.Disk(20*gb,1000*gb).level=="ok","disk threshold capped at twenty GiB");
@@ -186,6 +346,17 @@ internal static class LibraryTests
         Raises<IOException>(()=>Diagnostics.Disk(0,0),"unknown disk size");
         Check(Diagnostics.Refresh(59,60).level=="ok"&&Diagnostics.Refresh(60,64).level=="ok","display rounding tolerance");
         Check(Diagnostics.Refresh(60,65).level=="warn"&&Diagnostics.Refresh(60,144).level=="warn","higher refresh available");
+        var primary=new Graphics33.DisplayInfo{primary=true,hz=60,maxHz=144};
+        var secondary=new Graphics33.DisplayInfo{primary=false,hz=120,maxHz=120};
+        Check(Diagnostics.Display(new[]{secondary,primary}).level=="warn","only primary panel is compared");
+        Check(Diagnostics.Display(new[]{secondary}).level=="unknown","no primary display");
+        Check(Diagnostics.Display(new[]{primary,primary}).level=="unknown","cloned panels cannot prove a maximum");
+        primary.maxHz=0;
+        Check(Diagnostics.Display(new[]{primary}).level=="unknown","no fabricated display maximum");
+        Check(Diagnostics.WindowBackup(()=>new TuneBackup[0]).level=="info","no individual changes");
+        Check(Diagnostics.WindowBackup(()=>new[]{new TuneBackup()}).level=="ok","individual backups independent of console");
+        Check(Diagnostics.WindowBackup(()=>new[]{new TuneBackup{pending=true}}).level=="warn","pending journal action");
+        Check(Diagnostics.WindowBackup(()=>{throw new InvalidDataException();}).level=="warn","damaged journal action");
         Check(Diagnostics.ProcessorSample(20,35,65).level=="ok","kernel counter includes idle time");
         Check(Diagnostics.ProcessorSample(10,25,75).level=="warn","processor threshold");
         Raises<InvalidDataException>(()=>Diagnostics.ProcessorSample(0,0,0),"no sample interval");

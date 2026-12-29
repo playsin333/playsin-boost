@@ -13,6 +13,22 @@ internal sealed class TuneStep
     public bool restore {get;set;}
     public string revision {get;set;}
 }
+internal static class TunePlan
+{
+    // The helper reports one failure bit per hardware step. Bit 8 is reserved
+    // for a failed helper, so the limit also applies to multi-scheme restores.
+    internal const int MaxHardwareChanges=8;
+    internal static bool Power(string id){return id=="boost"||id=="minCpu"||id=="epp";}
+    internal static bool NeedsAdmin(TuneStep step){return step.id=="nvBackground"||Power(step.id);}
+    internal static void CheckSize(TuneStep[] steps)
+    {
+        if(steps==null||steps.Length==0||steps.Any(s=>s==null))
+            throw new InvalidDataException("План настройки пуст или повреждён.");
+        if(steps.Count(NeedsAdmin)>MaxHardwareChanges)
+            throw new InvalidDataException("За один раз можно выбрать до "+MaxHardwareChanges+" параметров питания и NVIDIA, включая возврат. Раздели изменения на несколько применений.");
+        if(steps.Length>40)throw new InvalidDataException("В плане больше 40 настроек. Уменьши выбор.");
+    }
+}
 internal sealed class TuneBackup
 {
     public string id {get;set;}
@@ -58,7 +74,7 @@ internal sealed class TuneJournal
         var result=new Dictionary<string,TuneBackup>();
         try
         {
-            var text=File.ReadAllText(file);
+            var text=GameLibrary.ReadSnapshotText(file);
             var list=json.Deserialize<TuneBackup[]>(text);
             if(list==null||list.Length>200)throw new InvalidDataException();
             foreach(var b in list)
@@ -76,6 +92,8 @@ internal sealed class TuneJournal
         catch(Exception e){throw new InvalidDataException("Не могу проверить windows-v1.json. Исходные значения сохранены на диске без изменений. "+e.Message);}
         return result;
     }
+    // Validate the journal without opening a device, changing a setting or acquiring a write lock.
+    internal TuneBackup[] Backups(){return Load().Values.ToArray();}
     private void Save(Dictionary<string,TuneBackup> entries)
     {
         if(entries.Count>200)throw new InvalidOperationException("Слишком много сохранённых схем. Верни ненужные настройки.");
@@ -104,7 +122,7 @@ internal sealed class TuneJournal
     }
     internal TuneResult[] Apply(TuneStep[] steps,Func<TuneStep[],Dictionary<string,string>> dispatch)
     {
-        if(steps==null||steps.Length==0||steps.Length>40)throw new InvalidDataException("План настройки пуст или слишком велик.");
+        TunePlan.CheckSize(steps);
         Directory.CreateDirectory(Path.GetDirectoryName(file));
         using(var gate=File.Open(file+".lock",FileMode.OpenOrCreate,FileAccess.Write,FileShare.None))
         {
@@ -132,7 +150,10 @@ internal sealed class TuneJournal
                     last=step.target,pending=true,at=old==null?DateTime.UtcNow.ToString("o"):old.at,revision=Guid.NewGuid().ToString("N")};
             }
             Save(next);
-            var work=steps.Where(s=>s.expected!=s.target).ToArray();
+            // PowerWriteACValueIndex can persist an index before activation
+            // fails. Recheck a pending restore even when its index already matches.
+            var work=steps.Where(s=>s.expected!=s.target||
+                (s.restore&&TunePlan.Power(s.id)&&saved[Key(s.id,s.scope)].pending)).ToArray();
             var errors=new Dictionary<string,string>();
             if(work.Length>0)
             {

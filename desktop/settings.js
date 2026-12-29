@@ -24,8 +24,24 @@ const fields={
 };
 const tuneTabs={general:'Основные',effects:'Эффекты',input:'Ввод',advanced:'Расширенные',saved:'Возврат'};
 let tuning=null,tuneError='',tuneBusy=false,tuneFeedback='',tuneTab='general',devices=null,devicesBusy=false,deviceError='';
-const tuneDraft=new Map();
+const tuneDraft=new Map(),tuneInvalid=new Map();
 const slot=item=>JSON.stringify([item.id,item.scope]);
+const powerFields=['boost','minCpu','epp'];
+function tuneTitle(d){
+ const title=fields[d.id]?.[1]||d.id;
+ if(!powerFields.includes(d.id)||!d.scope)return title;
+ const item=tuning?.rows.find(r=>slot(r.item)===slot(d))?.item;
+ return title+' · '+(item?.detail||d.scope.slice(0,8));
+}
+function planProblem(){
+ if(tuneInvalid.size)return 'Проверь ввод во вкладке «Расширенные» или сбрось выбор. '+[...tuneInvalid.values()].map(d=>tuneTitle(d)+' · '+d.message).join(' ');
+ if(tuneDraft.size>40)return 'За один раз можно изменить до 40 настроек. Раздели план на части.';
+ const limit=tuning?.maxHardwareChanges;
+ if(limit&&[...tuneDraft.values()].filter(d=>powerFields.includes(d.id)||d.id==='nvBackground').length>limit)
+  return 'За один раз можно изменить до '+limit+' параметров питания и драйвера. Отмени часть выбора и верни оставшиеся параметры вторым шагом.';
+ return '';
+}
+function discardTuning(){tuneDraft.clear();tuneInvalid.clear();tuneFeedback='';tuneError=''}
 const isTunePage=()=>['presets','manual','memory','background','graphics','system','plan','result'].includes(current);
 function tuneLabel(id,v){
  if(v==null)return 'Нет данных';
@@ -34,13 +50,13 @@ function tuneLabel(id,v){
  return label||v+({menuDelay:' мс',epp:'%',minCpu:'%',nvBackground:' FPS'}[id]||'');
 }
 function staleTune(row,change){
- return change&&(change.expected!==row.item.value||change.revision!==(row.backup?.revision||''));
+ return change&&((row.inactive&&!change.restore)||change.expected!==row.item.value||change.revision!==(row.backup?.revision||''));
 }
 function selectedTune(row,index){
  const {item:t,backup:b,inactive}=row,meta=fields[t.id],key=slot(t),d=tuneDraft.get(key);
  if(!meta)return '';
  const [group,title,desc,options,recommended]=meta;
- const stale=staleTune(row,d),unsupported=t.value==null,changed=b&&t.value!==b.last;
+ const stale=staleTune(row,d),invalid=tuneInvalid.get(key),unsupported=t.value==null,changed=b&&t.value!==b.last;
  const disabled=tuneBusy||unsupported||inactive;
  const enabled=disabled?' disabled':'';
  const value=d?d.target:t.value;
@@ -50,19 +66,21 @@ function selectedTune(row,index){
   '<select data-tune="'+index+'" aria-label="'+title+'"'+enabled+'>'+choices.map(([v,name])=>opt(v,name,value===v)).join('')+'</select>';
  if(!disabled&&['nvBackground','minCpu','epp'].includes(t.id)){
   const fps=t.id==='nvBackground';
-  control='<label class="compact-number"><input type="number" min="0" max="'+(fps?200:100)+'" step="1" data-tune-number="'+index+'" aria-label="'+title+'" placeholder="Авто" value="'+(value===-1?'':value)+'"><span>'+(fps?'FPS':'%')+'</span></label>';
+  const raw=invalid?invalid.raw:value===-1?'':value;
+  control='<label class="compact-number"><input type="number" min="0" max="'+(fps?200:100)+'" step="1" data-tune-number="'+index+'" aria-label="'+title+'" placeholder="Авто" value="'+esc(raw)+'"'+(invalid?' aria-invalid="true"':'')+'><span>'+(fps?'FPS':'%')+'</span></label>';
  }
- const status=unsupported?badge('Не поддерживается','unknown'):stale?badge('Проверь значение','warn'):d?badge(d.restore?'К возврату':'В плане','ok'):
+ const status=unsupported?badge('Не поддерживается','unknown'):invalid||stale?badge('Проверь значение','warn'):d?badge(d.restore?'К возврату':'В плане','ok'):
     b?.pending?badge('Проверь запись','warn'):changed?badge('Изменено извне','warn'):b?badge('Уже применено','ok'):
-    recommended!==undefined?badge(t.value===recommended?'Уже применено':'Рекомендуется '+tuneLabel(t.id,recommended).toLowerCase(),t.value===recommended?'ok':'info'):'';
+    recommended!==undefined?badge(t.value===recommended?'Уже настроено':'Рекомендуется '+tuneLabel(t.id,recommended).toLowerCase(),t.value===recommended?'ok':'info'):'';
  const extra=unsupported?t.error:t.detail;
  const baseline=b?'<div class="baseline">Исходно · '+esc(tuneLabel(t.id,b.original))+' · '+esc(clocks(b.at))+
     (changed?' · Текущее значение отличается от последней записи Boost. При возврате оно будет заменено.':'')+'</div>':'';
- const note=extra&&(group==='advanced'||unsupported)?'<div class="fine sub">'+esc(extra)+'</div>':'';
+ const note=extra&&(group==='advanced'||unsupported||t.id==='capture')?'<div class="fine sub">'+esc(extra)+'</div>':'';
  return '<article class="tune-row'+(d?' planned':'')+'"><div><div class="tune-title"><h3>'+esc(title)+'</h3>'+status+'</div><p class="sub">'+esc(desc)+'</p>'+
    note+baseline+(d?'<p class="proposal">'+esc(tuneLabel(t.id,t.value))+' → '+esc(tuneLabel(t.id,d.target))+'</p>':'')+'</div>'+
    '<div class="tune-actions">'+control+
-   (d?'<button class="mini" data-undo-tune="'+index+'" '+(tuneBusy?'disabled':'')+'>Отменить выбор</button>':
+   (invalid?'<span role="alert" class="number-error">'+esc(invalid.message)+'</span>':'')+
+   (d||invalid?'<button class="mini" data-undo-tune="'+index+'" '+(tuneBusy?'disabled':'')+'>Отменить выбор</button>':
     b&&!unsupported?'<button class="mini" data-reset-tune="'+index+'" '+(tuneBusy?'disabled':'')+'>'+icon('undo')+'Вернуть</button>':'')+
    '</div></article>';
 }
@@ -70,6 +88,10 @@ function stageTune(index,target,restore=false,numberInput=null){
  const row=tuning.rows[index],t=row.item;
  if(tuneBusy||t.value===null||(row.inactive&&!restore))return;
  const key=slot(t);
+ if(target===null&&numberInput){
+  const message=t.id==='nvBackground'?'Укажи 0 или от 20 до 200 FPS.':'Укажи целое число от 0 до 100.';
+  tuneInvalid.set(key,{id:t.id,scope:t.scope,raw:numberInput.value,message});
+ }else tuneInvalid.delete(key);
  if(target===null||target===t.value&&!restore)tuneDraft.delete(key);
  else tuneDraft.set(key,{id:t.id,scope:t.scope,expected:t.value,revision:row.backup?.revision||'',target,restore});
  tuneFeedback='';tuneError='';
@@ -81,25 +103,19 @@ function stageTune(index,target,restore=false,numberInput=null){
  const updated=template.content.firstElementChild,actions=article.lastElementChild;
  article.className=updated.className;
  article.firstElementChild.replaceWith(updated.firstElementChild);
- actions.querySelector('button,.number-error')?.remove();
- if(target===null){
-  numberInput.setAttribute('aria-invalid','true');
-  const error=t.id==='nvBackground'?'Укажи 0 или от 20 до 200 FPS.':'Укажи целое число от 0 до 100.';
-  actions.insertAdjacentHTML('beforeend','<span role="alert" class="number-error">'+error+'</span>');
- }else{
-  numberInput.removeAttribute('aria-invalid');
-  const button=updated.querySelector('button');
-  if(button)actions.append(button);
- }
+ for(const child of actions.querySelectorAll('button,.number-error'))child.remove();
+ if(target===null)numberInput.setAttribute('aria-invalid','true');
+ else numberInput.removeAttribute('aria-invalid');
+ for(const child of updated.querySelectorAll('button,.number-error'))actions.append(child);
  const summary=$('.tune-summary'),open=summary.querySelector('details')?.open;
- summary.innerHTML=tuneSummary(!!$('.tune-actions .number-error'));
+ summary.innerHTML=tuneSummary();
  if(open&&summary.querySelector('details'))summary.querySelector('details').open=true;
  $('.tune-notices').innerHTML=tuneNotices();
 }
 async function loadTuning(clear=false){
  if(tuneBusy)return;
  tuneBusy=true;tuneError='';
- if(clear){tuneDraft.clear();tuneFeedback=''}
+ if(clear)discardTuning();
  if(isTunePage())render();
  try{
   const snapshot=await request('tuneList');
@@ -112,7 +128,7 @@ function tuneConflict(){
  return [...tuneDraft].some(([key,d])=>{const row=tuning?.rows.find(r=>slot(r.item)===key);return !row||staleTune(row,d)});
 }
 async function saveTuning(){
- if(tuneBusy||!tuning||!tuneDraft.size||tuneConflict()||$('.tune-actions .number-error'))return;
+ if(tuneBusy||!tuning||!tuneDraft.size||tuneConflict()||planProblem())return;
  tuneBusy=true;tuneError='';tuneFeedback='';render();
  try{
   const results=await request('tuneChange',{changes:[...tuneDraft.values()]});
@@ -120,7 +136,7 @@ async function saveTuning(){
   const ok=results.filter(r=>r.ok);
   for(const r of ok)tuneDraft.delete(slot(r));
   tuneFeedback='Применено · '+ok.length+' из '+results.length+'. Изменения Проводника могут потребовать повторного входа в Windows.';
-  tuneError=results.filter(r=>!r.ok).map(r=>fields[r.id][1]+' · '+r.message).join('\n');
+  tuneError=results.filter(r=>!r.ok).map(r=>tuneTitle(r)+' · '+r.message).join('\n');
  }catch(e){tuneError=e.message}
  finally{
   const error=tuneError;
@@ -132,9 +148,13 @@ async function saveTuning(){
   if(isTunePage())render();
  }
 }
-function tuneSummary(invalid=false){
- const plan=tuneDraft.size?'<div class="savegroup">'+localBtn('apply-tuning','Применить · '+tuneDraft.size,true,tuneBusy||tuneConflict()||invalid)+localBtn('discard-tuning','Сбросить выбор',false,tuneBusy)+
-   '<details class="tune-plan" data-detail="plan"><summary>План изменений</summary>'+[...tuneDraft.values()].map(d=>'<p class="sub">'+esc(fields[d.id][1]+' · '+tuneLabel(d.id,d.expected)+' → '+tuneLabel(d.id,d.target))+'</p>').join('')+'</details></div>':'';
+function tuneSummary(){
+ const problem=planProblem();
+ const plan=tuneDraft.size||tuneInvalid.size?'<div class="savegroup">'+localBtn('apply-tuning','Применить · '+tuneDraft.size,true,tuneBusy||tuneConflict()||!!problem)+localBtn('discard-tuning','Сбросить выбор',false,tuneBusy)+
+   (tuneDraft.size?'<details class="tune-plan" data-detail="plan"><summary>План изменений</summary>'+[...tuneDraft.values()].map(d=>{
+    const policy=d.id==='capture'&&d.target===1?tuning?.rows.find(r=>r.item.id===d.id)?.item.detail:'';
+    return '<p class="sub">'+esc((d.restore?'Вернуть · ':'')+tuneTitle(d)+' · '+tuneLabel(d.id,d.expected)+' → '+tuneLabel(d.id,d.target)+(policy?' · '+policy:''))+'</p>';
+   }).join('')+'</details>':'')+(problem?'<span class="sub" role="status">'+esc(problem)+'</span>':'')+'</div>':'';
  const info=tuneTab==='saved'?'Здесь хранятся первые значения параметров, изменённых в этом окне. Общий откат BAT хранится отдельно.':
    tuneTab==='advanced'?'Питание меняется только от сети. Для изменения схемы или драйвера Windows может запросить подтверждение.':'Параметры текущего пользователя. Изменения Проводника могут потребовать повторного входа.';
  return plan||(tuning?'<p class="sub fine">'+info+'</p>':'');
@@ -155,9 +175,12 @@ function windowsScreen(){
     tuneBusy?'<div class="running" role="status">Читаем текущие значения…</div>':'')+'<div class="tune-summary">'+tuneSummary()+'</div>'+
    '<details class="legacy" data-detail="tools"><summary>Модуль и инструменты Boost</summary>'+
    rowlink('mode-options','Игровой модуль','Установить или настроить программы и питание.')+
-   line('Консольные наборы','Массовая настройка Windows со своим планом и откатом.',actions(menu(1,'Готовые наборы'),menu(2,'Выбор блоков')))+
+   '<div class="pack-tools">'+consoleTools()+'</div></details>';
+}
+function consoleTools(){
+ return line('Консольные наборы','Массовая настройка Windows со своим планом и откатом.',actions(menu(1,'Готовые наборы'),menu(2,'Выбор блоков')))+
    line('Отчёт после входа','Однократная проверка сохранённых параметров.',menu(12,'Настроить'))+
-   rowlink('history','История и общий откат','Проверить результат предыдущего запуска.')+needPack()+'</details>';
+   rowlink('history','История и общий откат','Проверить результат предыдущего запуска.')+needPack();
 }
 async function loadDevices(){
  if(devicesBusy)return;
@@ -171,21 +194,24 @@ function devicesPanel(){
  const bars={on:'Включён',off:'Выключен',unknown:'Нет данных',unsupported:'Неприменимо',indirect:'Косвенный признак'};
  const displays=(info?.displays||[]).map(m=>{
   const known=m.hz>1&&m.maxHz>1;
-  const detail=[m.device,m.primary?'Основной экран':'',m.width&&m.height?m.width+' × '+m.height:''].filter(Boolean).join(' · ');
-  return line(m.name||m.device,detail,known?badge(m.hz+' из '+m.maxHz+' Гц',m.hz<m.maxHz?'warn':'ok'):tag(m.hz>1?m.hz+' Гц':'Нет данных'));
+  const detail=[m.device,m.primary?'Основной экран':'',m.width&&m.height?m.width+' × '+m.height:'',
+   known&&m.rates?.length?'Доступно '+m.rates.join(', ')+' Гц':''].filter(Boolean).join(' · ');
+  return line(m.name||m.device,detail,known?badge(m.hz+' из '+m.maxHz+' Гц',m.maxHz-m.hz>=5?'warn':'ok'):tag(m.hz>1?m.hz+' Гц':'Нет данных'));
  }).join('');
  return alert(deviceError||info?.warnings?.join('\n'))+(!info?(devicesBusy?'<div class="running">Определяем экраны и видеокарты…</div>':''):
-  section('Подключённые мониторы',displays||note('Активные экраны не определены.'))+
+  section('Подключённые мониторы',(displays||note('Активные экраны не определены.'))+
+   (displays?actions(localBtn('screen-settings','Открыть параметры экрана Windows')):''))+
   section('Resizable BAR',(info.bars||[]).map(g=>line(g.name,g.detail,badge(bars[g.state]||bars.unknown,g.state==='on'?'ok':'info'))).join('')||note('Нет информации о поддержке.'))+
   (info.cpu?.detail?section('Питание процессора',line(info.cpu.name,info.cpu.detail,mini('presets','Настроить'))):''));
 }
 document.addEventListener('click',e=>{
+ if(e.target.closest('[data-open-saved]')){tuneTab='saved';return}
  const el=e.target.closest('[data-tune-tab],[data-undo-tune],[data-reset-tune]');
  if(!el||el.disabled)return;
  if(el.dataset.tuneTab){tuneTab=el.dataset.tuneTab;render();$('.stage').scrollTop=0;return}
  const undo=el.hasAttribute('data-undo-tune');
  const i=+(undo?el.dataset.undoTune:el.dataset.resetTune),row=tuning.rows[i];
- if(undo){tuneDraft.delete(slot(row.item));tuneError='';render()}
+ if(undo){tuneDraft.delete(slot(row.item));tuneInvalid.delete(slot(row.item));tuneError='';render()}
  else stageTune(i,row.backup.original,true);
 });
 document.addEventListener('change',e=>{

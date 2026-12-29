@@ -14,7 +14,7 @@ foreach($name in 'NestedCode','GameBody','') {
     }
 }
 foreach($name in 'Install-GameModule','Test-DesktopGameOptions','Get-DesktopGameRevision','Get-AutoGameOptions',
-    'Get-GamePrograms','Test-GamePrograms','Start-GameEco','Restore-GameEco','Game-Off') {
+    'Write-GameJournal','Get-GamePrograms','Test-GamePrograms','Start-GameEco','Restore-GameEco','Game-Off') {
     if(!$all[$name]){throw "Missing $name"}
     . ([scriptblock]::Create($all[$name]))
 }

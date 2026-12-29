@@ -50,7 +50,7 @@ try {
         function Read-Host { return '' }
         Verify ((& ([scriptblock]::Create($read))) -ceq '') 'explicit Enter is preserved'
     }
-    Verify ($raw.Contains("'Начать', 'Выбрать режим и ответить заново', 'Отмена') 3") -and $RollbackBody.Contains("'Откатить' 'Отмена' 2") -and $RollbackBody.Contains("'Перезагрузить сейчас' 'Позже' 2")) 'setup, rollback and restart all default to cancellation'
+    Verify ($raw.Contains("'Начать', 'Изменить выбор и ответить заново', 'Отмена') 3") -and $RollbackBody.Contains("'Откатить' 'Отмена' 2") -and $RollbackBody.Contains("'Перезагрузить сейчас' 'Позже' 2")) 'setup, rollback and restart all default to cancellation'
     foreach ($pair in @(@('i7-1165G7',11),@('i5-1240P',12),@('i5-12400',12),@('i7-9700K',9),@('i5-2500K',2),@('i7-19000',0),@('Ultra 7 155H',0))) {
         Verify ((Get-IntelGen ('Intel Core '+$pair[0])) -eq $pair[1]) ('generation for ' + $pair[0])
     }
@@ -167,7 +167,9 @@ try {
         $DrsDir=$work; $NpiSrc=Join-Path $work 'fixture'
         [void][IO.Directory]::CreateDirectory($NpiSrc)
         [IO.File]::WriteAllText((Join-Path $NpiSrc 'nvidiaProfileInspector.exe'),'fixture')
-        $State=@{NvDrs=$true}
+        $State=@{NvDrs=$true; NvDriver='fixture'}
+        function Test-NvidiaBackupFiles { return $true }
+        function Get-CimInstance { return @{Name='NVIDIA fixture';DriverVersion='fixture'} }
         function Save-State {}
         function Save-NvidiaBackup {}
         function Import-NvAndCheck($npi,$nip,$set) { $script:delta=Get-NvBase $nip; return @{Checked=$true;Bad=@()} }
@@ -179,7 +181,10 @@ try {
         [IO.File]::WriteAllText($full,'obsolete')
         $script:profile=@{}
         function Add-Check($kind) { $script:result=$kind }
-        function Test-NvSet { return @{Checked=($script:profile.Count -eq 5);Bad=@()} }
+        function Test-NvSet {
+            if ($script:profile.Count -eq 5) { return @{Checked=$true;Bad=@()} }
+            return @{Checked=$true;Bad=@('limiter')}
+        }
         function Import-NvNip($npi,$nip) { $script:profile=Get-NvBase $nip }
         Check-Nvidia $State
         Verify ($script:profile.Count -eq 5 -and $script:result -eq 'fixed') 'manual repair rebuilds a stale NVIDIA profile from state'

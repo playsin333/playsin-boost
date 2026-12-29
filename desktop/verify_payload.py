@@ -13,7 +13,7 @@ $ErrorActionPreference='Stop'
 $bytes=[IO.File]::ReadAllBytes($env:BOOST_IMAGE)
 $assembly=[Reflection.Assembly]::ReflectionOnlyLoad($bytes)
 if($assembly.GetName().Version.ToString() -ne $env:BOOST_VERSION){throw 'Version mismatch'}
-foreach($name in 'interface.html','profile.ps1','launcher.sha256','sources.sha256'){
+foreach($name in 'interface.html','profile.ps1','discovery.ps1','launcher.sha256','sources.sha256'){
     $data=$assembly.GetManifestResourceStream($name)
     if(!$data){throw "Missing resource $name"}
     try {
@@ -30,6 +30,8 @@ def verify(binary, extract=None):
         build.make_worker(folder)
         worker = (folder / "profile.ps1").read_bytes()
         (folder / "profile.ps1").unlink()
+        discovery = (folder / "discovery.ps1").read_bytes()
+        (folder / "discovery.ps1").unlink()
         env = dict(os.environ, BOOST_IMAGE=str(binary.resolve()), BOOST_DEST=str(folder.resolve()),
                    BOOST_VERSION=build.app_version() + ".0")
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", READ],
@@ -39,6 +41,7 @@ def verify(binary, extract=None):
             "launcher.sha256": hashlib.sha256(bat).digest(),
             "interface.html": build.interface().replace("\n", "\r\n").encode("utf-8"),
             "profile.ps1": worker,
+            "discovery.ps1": discovery,
             "sources.sha256": build.source_stamp(),
         }
         for name, value in expected.items():

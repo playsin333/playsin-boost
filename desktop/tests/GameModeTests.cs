@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
@@ -10,12 +12,46 @@ internal static class GameModeTests
 {
     private static int checks;
     private static void Check(bool ok,string label){if(!ok)throw new Exception(label);checks++;}
-    public static int Main()
+    public static int Main(string[] args)
     {
+        if(args.Contains("--measure-polls")){MeasurePolls();return 0;}
         var root=Path.Combine(Path.GetTempPath(),"playsin-mode-test-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try{Run(root).GetAwaiter().GetResult();TestDetection();Console.WriteLine("PASS: "+checks+" game mode checks, including automation and recovery.");return 0;}
         finally{Directory.Delete(root,true);}
+    }
+    // Optional read-only benchmark. Only the test executable can match. No
+    // timings are asserted and no list of other processes or paths is logged.
+    private static void MeasurePolls()
+    {
+        var path=typeof(GameModeTests).Assembly.Location;
+        using(var self=Process.GetCurrentProcess())
+        foreach(int count in new[]{0,1,10})
+        {
+            var profiles=Enumerable.Range(0,count).Select(i=>new AutoGameProfile{
+                Path=i==0?path:Path.Combine(Path.GetDirectoryName(path),Guid.NewGuid().ToString("N")+".exe")
+            }).ToArray();
+            var filter=new AutomaticMode.ProcessFilter(profiles);
+            var first=filter.Read();
+            Check(count==0?first.paths.Count==0:first.paths[self.Id].Equals(path,StringComparison.OrdinalIgnoreCase)&&
+                first.started[self.Id]==self.StartTime.ToFileTimeUtc(),"process scan validates test executable and creation time");
+            const int loops=160;
+            var times=new double[loops];
+            var timer=new Stopwatch();
+            int gc=GC.CollectionCount(0);
+            var cpu=self.TotalProcessorTime;
+            for(int i=0;i<loops;i++)
+            {
+                timer.Restart();
+                if(count>0)filter.Read();
+                timer.Stop();
+                times[i]=timer.Elapsed.TotalMilliseconds;
+            }
+            double elapsed=(self.TotalProcessorTime-cpu).TotalMilliseconds;
+            Array.Sort(times);
+            Console.WriteLine("profiles={0} n={1} median={2:F3}ms p95={3:F3}ms CPU={4:F3}ms/poll gen0={5}",
+                count,loops,times[loops/2],times[(loops*95/100)-1],elapsed/loops,GC.CollectionCount(0)-gc);
+        }
     }
     private static async Task Run(string root)
     {
@@ -31,6 +67,7 @@ internal static class GameModeTests
             Check((int)data["Schema"]==1&&(string)data["Path"]==profile.Path,"auto request identity and encoding");
             Check((bool)data["Power"]&&!(bool)data["Downloads"]&&(bool)data["Close"],"auto request opt-ins");
             Check((bool)data["Eco"]&&GamePrograms.Validate(data["ClosePrograms"],false)[0]=="Spotify","personal list and background consent in request");
+            Check((bool)data["KeepBrowsers"],"browser exception passed to capable worker");
             Check(Directory.GetFiles(root,"*.tmp").Length==0,"request published atomically before task");
             File.Delete(request);
             File.WriteAllText(journal,json.Serialize(new {AutoPath=profile.Path,GamePath=profile.Path,ProcessName="racer",ProcessId=123}));
@@ -77,6 +114,12 @@ internal static class GameModeTests
         File.WriteAllText(state,json.Serialize(new {Product="BOOST",Version="3.3.0",GameClose=new[]{"Telegram"},GameEco=new[]{"chrome"},GamePurge=true,
             RolledBack=false,Created="2026-01-01",Runs=new[]{"2026-01-01"}}));
         Check(mode.Read().supportsLists&&mode.Read().options.purge&&mode.Read().options.ecoPrograms[0]=="chrome","desktop settings reloaded");
+        profile.KeepBrowsers=true;
+        bool needsNewModule=false;
+        try{await mode.StartAutomaticAsync(profile);}catch(InvalidOperationException){needsNewModule=true;}
+        Check(needsNewModule&&autos==0&&!File.Exists(request),"old worker cannot silently ignore the browser exception");
+        File.AppendAllText(script,"\n# BOOST_KEEP_BROWSERS_V1");
+        Check(mode.Read().supportsBrowserExclusion,"browser exception capability refreshed");
         var dual=new InstalledGameMode(root,()=>false,()=>{throw new Exception("unexpected task");}){ProtectX3d=true};
         File.WriteAllText(state,json.Serialize(new {Product="BOOST",Version="3.3.0",GameScheme="old-high-performance",
             RolledBack=false,Created="2026-01-01",Runs=new[]{"2026-01-01"}}));

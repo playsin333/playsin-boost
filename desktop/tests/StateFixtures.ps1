@@ -4,10 +4,11 @@ $ErrorActionPreference='Stop'
 $project=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $text=[IO.File]::ReadAllText((Join-Path $project 'PLAYSIN BOOST 3.0.bat'))
 $common=[regex]::Match($text,"(?ms)^\x24CommonCode = @'\r?\n(.*?)^'@").Groups[1].Value
-$wanted=@('Read-StateDocument','Get-BoostPairPath','Get-BoostPairDigest','Read-BoostPair','Test-BoostPairView',
+$nested=[regex]::Match($text,"(?ms)^\x24NestedCode = @'\r?\n(.*?)^'@").Groups[1].Value
+$wanted=@('Get-GameDigest','Write-GameJournal','Read-StateDocument','Get-BoostPairPath','Get-BoostPairDigest','Read-BoostPair','Test-BoostPairView',
     'Test-InitialBoostPair','Write-BoostPair','Read-BoostState','Read-RegistryBackup','Write-JsonAtomic','Write-BoostTextAtomic','Read-Json')
 $definitions=@{}
-foreach($part in @($common,$text)){
+foreach($part in @($common,$nested,$text)){
     $tokens=$null
     $errors=$null
     $ast=[Management.Automation.Language.Parser]::ParseInput($part,[ref]$tokens,[ref]$errors)
@@ -32,6 +33,8 @@ try {
         @{key='Version';value='3.1.0';ok=$true},
         @{key='Version';value='3.2.0';ok=$true},
         @{key='Version';value='3.3.0';ok=$true},
+        @{key='Version';value='3.4.0';ok=$true},
+        @{key='Version';value='3.5.0';ok=$false},
         @{key='Version';value='4.0';ok=$false},
         @{key='Version';value='3.12.0';ok=$false},
         @{key='Version';value=$null;ok=$false},
@@ -102,6 +105,20 @@ try {
         if ($status -ne $case.Split('-')[0]) {throw "BAT pair case $case returned $status. $reason"}
     }
     Write-Host "PASS: $($pairs.Count) BAT snapshot cases, shared with the desktop reader."
+    # Give the C# reader a real current side copy written by the console serializer.
+    $folder=Join-Path $base 'session'
+    [void][IO.Directory]::CreateDirectory($folder)
+    $StateFile=Join-Path $folder 'state.json'
+    $GameFile=Join-Path $folder 'game.json'
+    $scheme=[guid]::NewGuid().ToString()
+    Write-JsonAtomic $StateFile @{Product='BOOST';RolledBack=$false;Version='3.2.0';Created='2026-01-02';Runs=@('2026-01-02');GameScheme=$scheme}
+    $game=@{RecoverySchema=1;RecoveryRevision=0;On=$true;Phase='ready';SessionId=[guid]::NewGuid().ToString('N')
+        OldScheme=[guid]::NewGuid().ToString();GameScheme=$scheme;RecoveryState=(Get-FileHash -LiteralPath $StateFile -Algorithm SHA256).Hash
+        Eco=@(@{Id=5;Name='chrome';Created=133900000000000000L;Original=0})
+        DownloadPolicy=@{Path='HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization';Name='DOPercentageMaxBackgroundBandwidth';Existed=$false;Applied=10}}
+    Write-GameJournal $game
+    Write-GameJournal $game
+    [IO.File]::Delete($GameFile)
     & $Runner $base
     if($LASTEXITCODE){throw "Desktop reliability checks failed ($LASTEXITCODE)"}
 } finally {

@@ -35,12 +35,16 @@ jobs:
         run: '& tests/InstalledTool.Tests.ps1'
       - name: Verify disconnected Steam libraries are skipped
         run: '& tests/GameDiscovery.Tests.ps1'
+      - name: Verify embedded game discovery and cancellation
+        run: '& desktop/tests/Test-Discovery.ps1'
       - name: Verify single-game selection, isolation and restore
         run: '& tests/SingleGame.Tests.ps1'
       - name: Verify game detection, automatic profiles and recovery
         run: '& tests/Game31.Tests.ps1'
       - name: Verify standalone module installation and updates
         run: '& tests/Module31.Tests.ps1'
+      - name: Verify targeted repair without system changes
+        run: '& tests/ModuleRepair.Tests.ps1'
       - name: Verify backup and rollback safeguards
         run: '& tests/Safety31.Tests.ps1'
       - name: Compile and run isolated desktop tests
@@ -53,8 +57,12 @@ jobs:
         run: '& tests/AfterReport.Tests.ps1'
       - name: Verify package updates
         run: '& tests/Update.Tests.ps1'
+      - name: Verify previous update readers against the published bundle
+        run: '& tests/UpgradePath.Tests.ps1'
       - name: Verify tuning with mocked system commands
         run: '& tests/Tuning.Tests.ps1'
+      - name: Verify console repair decisions with simulated Windows settings
+        run: '& tests/ConsoleRepair.Tests.ps1'
       - name: Verify interrupted writes and recovery
         run: |
           & tests/RecoveryAudit.Tests.ps1
@@ -100,3 +108,5 @@ jobs:
       - run: node desktop/tests/DraftTests.cjs interface.html
       - run: node desktop/tests/ExperienceTests.cjs interface.html
       - run: node desktop/tests/SettingsTests.cjs interface.html
+      - run: node desktop/tests/ReviewTests.cjs interface.html
+      - run: node desktop/tests/Features34Tests.cjs interface.html

@@ -26,6 +26,7 @@ internal static class ReliabilityTests
             TestCompatibility(args[0],root);
             TestPairs(args[0]).GetAwaiter().GetResult();
             TestProcessIdentity();
+            TestRecoveryCopy(Path.Combine(args[0],"session")).GetAwaiter().GetResult();
             TestReady(root).GetAwaiter().GetResult();
             TestProfile();
             TestPack(root);
@@ -63,6 +64,7 @@ internal static class ReliabilityTests
         foreach(var dir in Directory.GetDirectories(fixtures))
         {
             var name=Path.GetFileName(dir);
+            if(name=="session")continue;
             string phase=name.Split('-')[0];
             string level=phase=="off"?"ok":phase=="missing"?"info":"warn";
             File.WriteAllText(Path.Combine(dir,"Игровой режим PLAYSIN.bat"),"# BOOST_AUTO_V1");
@@ -149,6 +151,66 @@ internal static class ReliabilityTests
         mode.ObserveScan(on,both,scan);
         Check(mode.ObserveScan(off,both,remaining)==null,"do not switch on a missed scan");
         Check(mode.ObserveScan(off,both,scan)==null,"confirmed manual stop holds other profiles");
+        mode=new AutomaticMode();
+        Check(mode.ObserveScan(off,both,scan)==p,"first profile chosen before shortcut race");
+        mode.SessionStarted(p.Path);
+        Check(mode.ObserveScan(off,both,scan)==null,"shortcut stop before next poll still holds other profiles");
+        mode.Describe(off);
+        Check(off.autoDetail.Contains("Пауза"),"shortcut stop between polls is visible");
+    }
+    static async Task TestRecoveryCopy(string root)
+    {
+        string path=Path.Combine(root,"game.json"),module=Path.Combine(root,"Игровой режим PLAYSIN.bat");
+        string flag=path+".pending",copy=path+".snapshot",request=path+".restore";
+        string text=File.ReadAllText(flag),image=File.ReadAllText(copy);
+        var expected=json.Deserialize<Dictionary<string,object>>(text);
+        int tasks=0;
+        Action forbidden=()=>{throw new Exception("unexpected launch");};
+        var engine=new InstalledGameMode(root,()=>false,forbidden,forbidden,()=>{
+            var command=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(request));
+            Check(expected["SessionId"].Equals(command["SessionId"])&&expected["Digest"].Equals(command["Digest"])&&
+                ((string)command["Token"]).Length==32,"restore intent identifies only the checked copy");
+            tasks++;
+            File.Delete(request);File.Delete(copy);File.Delete(flag);
+        });
+        File.WriteAllText(module,"# BOOST_AUTO_V1");
+        Check(engine.Read().unconfirmedReturn,"legacy module cannot recover a side copy");
+        File.AppendAllText(module,"\n# BOOST_GAME_RECOVERY_V1");
+        var state=engine.Read();
+        Check(state.phase=="recovery"&&!state.unconfirmedReturn&&state.sessionId.Equals(expected["SessionId"])&&
+            state.RecoveryDigest.Equals(expected["Digest"]),"snapshot written by PowerShell is recoverable after process and journal loss");
+        var game=new AutoGameProfile{Path=@"D:\Test\Game.exe"};
+        Check(new AutomaticMode().Observe(state,new[]{game},new[]{game.Path})==null,"saved copy never restarts a game");
+        File.WriteAllText(copy,File.ReadAllText(copy+".bak"));
+        Check(engine.Read().unconfirmedReturn,"previous revision is not a fallback");
+        File.WriteAllText(copy,image);
+        File.WriteAllText(flag,text.Replace((string)expected["SessionId"],Guid.NewGuid().ToString("N")));
+        Check(engine.Read().unconfirmedReturn,"foreign session cannot use another copy");
+        File.WriteAllText(flag,text);
+        File.AppendAllText(copy," ");
+        Check(engine.Read().unconfirmedReturn,"copy digest mismatch pauses game mode");
+        File.Delete(flag);
+        Check(engine.Read().unconfirmedReturn,"orphan copy without a marker remains blocked");
+        foreach(bool enable in new[]{true,false})
+        {
+            bool refused=false;
+            try {await engine.SetAsync(enable);}catch(InvalidOperationException){refused=true;}
+            Check(refused,"both manual directions blocked on an unconfirmed return");
+        }
+        File.WriteAllText(flag,text);File.WriteAllText(copy,image);
+        using(File.Open(Path.Combine(root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
+        {
+            bool busy=false;
+            try{await engine.RecoverAsync();}catch(IOException){busy=true;}
+            Check(busy&&!File.Exists(request)&&tasks==0,"another operation owns recovery");
+        }
+        var interrupted=new InstalledGameMode(root,()=>false,forbidden,forbidden,()=>{throw new IOException("test scheduler refusal");});
+        bool failed=false;
+        try{await interrupted.RecoverAsync();}catch(IOException){failed=true;}
+        Check(failed&&!File.Exists(request)&&engine.Read().phase=="recovery","a rejected task leaves no live request");
+        await engine.RecoverAsync();
+        Check(tasks==1&&!File.Exists(request)&&engine.Read().phase=="off","one explicit request completes without starting a game");
+        Check(File.Exists(path+".bak")&&File.Exists(copy+".bak"),"old backup files are ignored");
     }
     static async Task TestReady(string root)
     {
@@ -185,7 +247,25 @@ internal static class ReliabilityTests
         Check(!File.Exists(Path.Combine(root,"game-off.flag")),"cleanup after manual stop");
         write("ready");running=false;
         Check(mode.Read().phase=="recovery"&&mode.Read().sessionId==session,"session identity survives worker interruption");
+        string flag=journal+".pending";
+        File.WriteAllText(flag,json.Serialize(new {SessionId=session}));
+        Check(mode.Read().phase=="recovery"&&!mode.Read().unconfirmedReturn,"primary journal has priority over pending marker");
+        running=true;
+        var lost=mode.SetAsync(false);
         File.Delete(journal);
+        running=false;
+        bool unconfirmed=false;
+        try{await lost;}catch(InvalidOperationException){unconfirmed=true;}
+        var orphan=new InstalledGameMode(root,()=>false,()=>{}).Read();
+        Check(unconfirmed&&orphan.unconfirmedReturn&&!File.Exists(Path.Combine(root,"game-off.flag")),"missing worker and journal do not confirm a return, even after restart");
+        var game=new AutoGameProfile{Path=@"D:\Test\Game.exe"};
+        orphan.supportsAuto=true;
+        Check(orphan.phase=="off"&&new AutomaticMode().Observe(orphan,new[]{game},new[]{game.Path})==null,"no automatic launch over an unconfirmed return");
+        unconfirmed=false;
+        try{await mode.RecoverAsync();}catch(InvalidOperationException){unconfirmed=true;}
+        Check(unconfirmed,"recovery cannot report success on a missing journal");
+        File.Delete(flag);
+        Check(!mode.Read().unconfirmedReturn,"old installations without pending markers remain usable");
         foreach(bool automatic in new[]{false,true})
         {
             bool launched=false,observed=false,failed=false;

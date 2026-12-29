@@ -12,8 +12,6 @@ using System.Windows.Forms;
 
 internal static class Tuning33
 {
-    private static bool Power(string id){return id=="boost"||id=="minCpu"||id=="epp";}
-    private static bool NeedsAdmin(TuneStep s){return s.id=="nvBackground"||Power(s.id);}
     internal static bool Valid(string id,int v)
     {
         if(id=="boost")return v>=0&&v<=6;
@@ -32,13 +30,14 @@ internal static class Tuning33
     }
     private static TuneItem Read(string id,string scope)
     {
-        if(Power(id))return Power33.Read(id,scope);
+        if(TunePlan.Power(id))return Power33.Read(id,scope);
         if(id=="nvBackground")return Graphics33.Items().Single(t=>t.id==id&&t.scope==scope);
         if(!String.IsNullOrEmpty(scope))throw new InvalidDataException("Неизвестная область настройки.");
         return UserSettings.Read(id);
     }
     private static TuneJournal Store(){return new TuneJournal(Program.Data,Active,Read,Valid);}
-    internal static object Settings(){return new {rows=Store().Rows(),cpu=Power33.CpuInfo()};}
+    internal static TuneBackup[] Backups(){return Store().Backups();}
+    internal static object Settings(){return new {rows=Store().Rows(),cpu=Power33.CpuInfo(),maxHardwareChanges=TunePlan.MaxHardwareChanges};}
     internal static object Devices()
     {
         object[] displays=new object[0],bars=new object[0];
@@ -71,13 +70,16 @@ internal static class Tuning33
     internal static string Label(TuneStep s)
     {
         if(s==null||!labels.ContainsKey(s.id))throw new InvalidDataException("Неизвестный параметр.");
-        return labels[s.id]+" · "+Value(s.id,s.expected)+" → "+Value(s.id,s.target);
+        string scheme=TunePlan.Power(s.id)?" · "+Power33.SchemeLabel(s.scope):"";
+        return labels[s.id]+scheme+" · "+Value(s.id,s.expected)+" → "+Value(s.id,s.target);
     }
     internal static string Preview(TuneStep[] steps)
     {
-        if(steps==null||steps.Length<1||steps.Length>40)throw new InvalidDataException();
+        TunePlan.CheckSize(steps);
+        string warning=steps.Any(s=>s.id=="capture"&&s.target==1)?UserSettings.CaptureWarning():"";
         return "Подтвердить изменения?\n\n"+String.Join("\n",steps.Select(s=>(s.restore?"Возврат · ":"")+Label(s)))+
-            (steps.Any(NeedsAdmin)?"\n\nПитание и драйвер могут запросить права администратора.":"")+
+            (warning.Length>0?"\n\n"+warning:"")+
+            (steps.Any(TunePlan.NeedsAdmin)?"\n\nПитание и драйвер могут запросить права администратора.":"")+
             "\n\nУ каждой настройки своя копия для возврата. Параметры питания действуют только от сети.";
     }
     private static bool IsAdmin()
@@ -91,18 +93,18 @@ internal static class Tuning33
     // Only a fixed set of numeric driver/power parameters can cross this boundary.
     private static int ApplyHardware(TuneStep[] steps)
     {
-        if(steps==null||steps.Length<1||steps.Length>8||!IsAdmin())return 256;
+        if(steps==null||steps.Length<1||steps.Length>TunePlan.MaxHardwareChanges||!IsAdmin())return 256;
         int failures=0;
         for(int i=0;i<steps.Length;i++)
         {
             var s=steps[i];
             try
             {
-                if(s==null||!NeedsAdmin(s)||!s.expected.HasValue||!s.target.HasValue||
+                if(s==null||!TunePlan.NeedsAdmin(s)||!s.expected.HasValue||!s.target.HasValue||
                    !Valid(s.id,s.expected.Value)||!Valid(s.id,s.target.Value))throw new InvalidDataException();
                 if(s.id=="nvBackground"&&s.scope=="")
                     Graphics33.Set(s.id,s.scope,s.expected.Value,s.target.Value);
-                else if(Power(s.id))
+                else if(TunePlan.Power(s.id))
                     Power33.Set(s.id,s.scope,s.expected.Value,s.target.Value,s.restore);
                 else throw new InvalidDataException();
             }
@@ -150,16 +152,18 @@ internal static class Tuning33
     private static Dictionary<string,string> Dispatch(TuneStep[] steps)
     {
         var errors=new Dictionary<string,string>();
-        var privileged=steps.Where(NeedsAdmin).ToArray();
+        var privileged=steps.Where(TunePlan.NeedsAdmin).ToArray();
         if(privileged.Length>0)
         {
             int result=Hardware(privileged);
             if(result<0||result>=(1<<privileged.Length))throw new InvalidOperationException("Проверь права текущей учётной записи и состояние помощника Boost.");
             for(int i=0;i<privileged.Length;i++)
                 if((result&(1<<i))!=0)
-                    errors[TuneJournal.Key(privileged[i].id,privileged[i].scope)]="Система не приняла параметр. Перепроверь схему питания или драйвер.";
+                    errors[TuneJournal.Key(privileged[i].id,privileged[i].scope)]=privileged[i].id=="minCpu"?
+                        "Не удалось подтвердить минимум CPU. Проверь максимум CPU и права на изменение этой схемы.":
+                        "Система не подтвердила параметр. Перепроверь схему питания или драйвер.";
         }
-        foreach(var s in steps.Where(x=>!NeedsAdmin(x)))
+        foreach(var s in steps.Where(x=>!TunePlan.NeedsAdmin(x)))
         {
             try{UserSettings.Set(s.id,s.expected.Value,s.target.Value);}
             catch(Exception ex){errors[TuneJournal.Key(s.id,s.scope)]=ex.Message;}
@@ -185,6 +189,11 @@ internal sealed partial class BoostWindow
                 for(int i=0;i<results.Length;i++)
                 {
                     var result=results[i];
+                    if(result.ok&&steps[i].id=="capture"&&steps[i].target==1)
+                    {
+                        string warning=UserSettings.CaptureWarning();
+                        if(warning.Length>0)result.message="Пользовательская настройка сохранена. "+warning;
+                    }
                     games.Record("system",steps[i].restore?"Возврат параметра":"Настройка Windows",
                         Tuning33.Label(steps[i])+" · "+result.message,"",result.ok?"ok":"error");
                 }
