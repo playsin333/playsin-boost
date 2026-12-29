@@ -6,6 +6,7 @@ set "P3_ARG=%~1"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::InputEncoding = [Console]::OutputEncoding; $OutputEncoding = [Console]::OutputEncoding; iex ([IO.File]::ReadAllText($env:P3_SELF,[Text.Encoding]::UTF8)) } catch { $r=$_; $d=[IO.Path]::Combine([IO.Path]::GetTempPath(),'PLAYSIN-BOOST-error.txt'); $m=$r.ToString()+[Environment]::NewLine+$r.InvocationInfo.PositionMessage+[Environment]::NewLine+$r.ScriptStackTrace; try { [IO.File]::WriteAllText($d,$m,[Text.Encoding]::UTF8) } catch {}; Write-Host $m -ForegroundColor Red; Write-Host ('Error details: '+$d); exit 1 }"
 set "P3_EXIT=%errorlevel%"
 if "%P3_ARG%"=="18" exit /b %P3_EXIT%
+if "%P3_ARG%"=="9" exit /b %P3_EXIT%
 if "%P3_EXIT%"=="0" exit /b 0
 if "%P3_EXIT%"=="2" exit /b 0
 if "%P3_EXIT%"=="3" exit /b 0
@@ -70,7 +71,7 @@ $BR = @{
 # @brand-end
 
 # PLAYSIN BOOST 3.0 · playsin333
-$P3Version   = '3.4.0'
+$P3Version   = '3.4.1'
 $P3Root      = Join-Path $env:SystemDrive $BR.Tag
 $OtherRoot   = Join-Path $env:SystemDrive $BR.Other
 $Desktop     = [Environment]::GetFolderPath('Desktop')
@@ -563,7 +564,7 @@ function Request-Admin {
     Write-Host '  Нужны права администратора. Сейчас Windows спросит разрешение, нажми «Да».' -ForegroundColor Yellow
     try {
         $argList = @()
-        if ($env:P3_ARG -match '^(1|2|4|5|6|7|9|10|12|13|16|17|after|reset)$') { $argList = @($env:P3_ARG) }
+        if ($env:P3_ARG -match '^(1|2|4|5|6|7|9|10|12|13|16|17|after|reset|tools)$') { $argList = @($env:P3_ARG) }
         $start = @{ FilePath = $env:P3_SELF; Verb = 'RunAs'; ErrorAction = 'Stop' }
         if ($argList.Count -gt 0) { $start.ArgumentList = $argList }
         Start-Process @start
@@ -7113,7 +7114,7 @@ function Get-GameRepairTasks {
                 $status='параметры запуска отличаются, будут восстановлены'
             } else { $changed=$false; $status='в порядке' }
         }
-        [pscustomobject]@{Definition=$spec;Status=$status;Change=$changed}
+        [pscustomobject]@{Definition=$spec;Status=$status;Change=$changed;Exists=($match.Count -gt 0)}
     }
 }
 
@@ -7709,6 +7710,89 @@ function Show-BoostLinks {
     }
 }
 
+# The desktop bundles this function and the same game worker as the console.
+# Refresh an existing installation only. No setup, power, shortcut, profile or
+# Windows preference writes are part of a version change.
+function Sync-BoostGameModule([string]$ExpectedState,[string]$ExpectedVersion) {
+    if (-not (Test-Admin) -or -not (Test-SameUser)) {throw 'Нужны права администратора той же учётной записи Windows.'}
+    $game=Join-Path $P3Root ($GameName+'.bat')
+    if (-not (Test-Path -LiteralPath $StateFile -PathType Leaf -ErrorAction Stop) -or
+        -not (Test-Path -LiteralPath $game -PathType Leaf -ErrorAction Stop)) {return 'missing'}
+    foreach ($path in @($P3Root,$StateFile,$game,($game+'.bak'))) {
+        if ((Test-Path -LiteralPath $path -ErrorAction Stop) -and
+            ((Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Проверь папку игрового модуля. Обновление по ссылкам не поддерживается.'
+        }
+    }
+    Assert-GameRepairIdle
+    Enter-BoostLock
+    try {
+        Assert-GameRepairIdle
+        $st=Read-BoostState
+        if (-not $st -or $st.RolledBack) {return 'missing'}
+        $before=Get-DesktopGameRevision
+        if ($ExpectedState -and $before -cne $ExpectedState) {throw 'Параметры модуля изменились. Повтори обновление.'}
+        if ($st.PendingRestorePoint -or $st.PendingDefExcl -or $st.PendingAppRemovals -or
+            ($st.RunStatus -and $st.RunStatus -ne 'Completed')) {throw 'Сначала заверши предыдущую настройку или восстановление Boost.'}
+        [void](Read-RegistryBackup)
+        $old=[IO.File]::ReadAllText($game,[Text.Encoding]::UTF8)
+        $pattern="(?m)^\x24P3Version\s*=\s*'(\d+\.\d+(?:\.\d+)?)'\s*$"
+        $match=[regex]::Match($old,$pattern)
+        if (-not $match.Success) {throw 'Не удалось определить версию установленного игрового модуля.'}
+        $installed=$match.Groups[1].Value
+        if ([version]$installed -ge [version]$P3Version) {return 'current'}
+        $owner=[regex]::Match($old,"(?m)^\s*if \(\[Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.User\.Value -ne '(S-1-[\d-]+)'")
+        if ($owner.Success -and $owner.Groups[1].Value -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+            throw 'Обнови игровой модуль из учётной записи, в которой он установлен.'
+        }
+        if (($ExpectedVersion -and $installed -cne $ExpectedVersion) -or ([version]$installed).Major -ne 3) {
+            throw 'Состав модуля изменился. Повтори проверку.'
+        }
+        $next=Get-NestedText 'игровой режим' $GameBody $false
+        $errors=$null
+        [void][Management.Automation.Language.Parser]::ParseInput($next,[ref]$null,[ref]$errors)
+        if ($errors.Count -or [regex]::Match($next,$pattern).Groups[1].Value -cne $P3Version -or
+            -not $next.Contains('# BOOST_AUTO_V1') -or -not $next.Contains('# BOOST_GAME_RECOVERY_V1')) {
+            throw 'Не удалось проверить новый игровой модуль.'
+        }
+        # All existing tasks execute the same installed path. Preserve their
+        # settings (including Disabled). Only 3.0 lacks the auto-profile task.
+        $tasks=@(Get-GameRepairTasks)
+        $legacy=@($tasks | Where-Object { !$_.Exists -and $_.Definition.Name -eq $TaskAuto })
+        $migrate=$legacy.Count -eq 1 -and -not $old.Contains('# BOOST_AUTO_V1')
+        Assert-GameRepairIdle
+        if ((Get-DesktopGameRevision) -cne $before -or [IO.File]::ReadAllText($game,[Text.Encoding]::UTF8) -cne $old) {
+            throw 'Установка изменилась во время проверки. Повтори обновление.'
+        }
+        $priorHash=(Get-FileHash -LiteralPath $game -Algorithm SHA256 -ErrorAction Stop).Hash
+        Write-BoostTextAtomic $game $next
+        try {
+            if ([IO.File]::ReadAllText($game,[Text.Encoding]::UTF8) -cne $next) {throw 'Не удалось подтвердить замену игрового модуля.'}
+            if ($migrate) {
+                $task=$legacy[0].Definition
+                Register-P3Task $task.Name $task.Exe $task.Arg $task.AtLogon 0 $task.Desc
+                $actual=@(Get-GameRepairTasks | Where-Object { $_.Definition.Name -eq $TaskAuto -and $_.Exists -and -not $_.Change })
+                if ($actual.Count -ne 1) {throw 'Не удалось подтвердить задание автопрофилей.'}
+            }
+        } catch {
+            $failure=$_
+            $backup=$game+'.bak'
+            if ((Get-FileHash -LiteralPath $backup -Algorithm SHA256 -ErrorAction Stop).Hash -cne $priorHash) {
+                throw 'Копия игрового модуля изменилась. Автоматический возврат остановлен.'
+            }
+            # Windows PowerShell converts a null string argument to an empty
+            # path. Keep the failed payload in a distinct non-executable file.
+            $failed=$game+'.failed-'+[guid]::NewGuid().ToString('N')
+            [IO.File]::Replace($backup,$game,$failed)
+            if ((Get-FileHash -LiteralPath $game -Algorithm SHA256 -ErrorAction Stop).Hash -cne $priorHash) {
+                throw 'Возврат предыдущей версии игрового модуля не подтверждён.'
+            }
+            throw $failure
+        }
+        return 'updated'
+    } finally {Exit-BoostLock}
+}
+
 function Update-InstalledTools {
     Enter-BoostLock
     try {
@@ -7725,7 +7809,7 @@ function Update-InstalledTools {
             if (-not (Test-Path -LiteralPath $path)) { throw ('Исходный скрипт не найден: ' + $path + '. Обновление не начато.') }
             Copy-Item -LiteralPath $path -Destination (Join-Path $saved $name) -ErrorAction Stop
         }
-        if (-not (Install-Nested)) {
+        if (-not (Install-Nested -SkipLinks)) {
             foreach ($name in $names) {
                 $prior = [IO.File]::ReadAllText((Join-Path $saved $name), [Text.Encoding]::UTF8)
                 Write-BoostTextAtomic (Join-Path $P3Root $name) $prior
@@ -8010,7 +8094,7 @@ function Show-PackUpdater([switch]$LocalOnly) {
             if ($checked) {
                 if (-not $release) { Write-Host '  У тебя актуальная версия.' -ForegroundColor Green; Wait-Key; return $false }
                 Write-Host ('  Текущая версия: '+$P3Version+' → новая: '+$release.Version)
-                if (-not (Ask 'Скачать и установить обновление?' 'Пак скачает новую версию и откроет её. Старая папка сохранится; оптимизация повторно не применяется.' 'Обновить' 'Отмена' 2)) { return $false }
+                if (-not (Ask 'Скачать и установить обновление?' 'Установленный игровой модуль обновится вместе с Boost. Старая папка и настройки Windows сохранятся.' 'Обновить' 'Отмена' 2)) { return $false }
                 Write-Host '  Скачиваю и проверяю комплект...' -ForegroundColor Cyan
                 $zipPath=Save-OnlineBoostRelease $release $temp
             }
@@ -8024,7 +8108,7 @@ function Show-PackUpdater([switch]$LocalOnly) {
             $meta=Get-BoostPackage $zipPath
             Write-Host ('  Текущая версия: '+$P3Version+' → новая: '+$meta.Version)
             if ([version]$meta.Version -le [version]$P3Version) { Write-Host '  В архиве нет более новой версии.'; Wait-Key; return $false }
-            if (-not (Ask 'Установить обновление?' 'Старая версия останется в своей папке. Оптимизация повторно не применяется.' 'Установить' 'Отмена' 2)) { return $false }
+            if (-not (Ask 'Установить обновление?' 'Установленный игровой модуль обновится вместе с Boost. Старая папка и настройки Windows сохранятся.' 'Установить' 'Отмена' 2)) { return $false }
         }
         if (-not $script:BoostLock -and (Test-Path -LiteralPath $P3Root -PathType Container -ErrorAction Stop)) {
             Enter-BoostLock
@@ -8033,7 +8117,9 @@ function Show-PackUpdater([switch]$LocalOnly) {
         if ((Test-Path -LiteralPath $GameFile -ErrorAction Stop) -or (Test-Path -LiteralPath ($GameFile+'.pending') -ErrorAction Stop) -or
             (Test-Path -LiteralPath ($GameFile+'.snapshot') -ErrorAction Stop)) { throw 'Во время выбора обновления включился игровой режим. Дождись его завершения.' }
         $newBat=Install-BoostPackage $zipPath $parent $P3Version
-        try { New-Shortcut (Join-Path $Desktop 'PLAYSIN BOOST.lnk') $newBat '' (Split-Path -Parent $newBat) '' 'PLAYSIN BOOST — актуальная установленная версия' }
+        $newApp=Join-Path (Split-Path -Parent $newBat) 'playsin boost.exe'
+        $launch=if (Test-Path -LiteralPath $newApp -PathType Leaf) {$newApp} else {$newBat}
+        try { New-Shortcut (Join-Path $Desktop 'PLAYSIN BOOST.lnk') $launch '' (Split-Path -Parent $newBat) '' 'PLAYSIN BOOST — актуальная установленная версия' }
         catch { Write-Host ('  Ярлык не создан. Новая версия: '+$newBat) -ForegroundColor Yellow }
         $args=@()
         if (Test-Path -LiteralPath $StateFile) {
@@ -8042,13 +8128,15 @@ function Show-PackUpdater([switch]$LocalOnly) {
         }
         $start=@{FilePath=$newBat;ErrorAction='Stop'}; if ($args.Count) { $start.ArgumentList=$args }
         if ($updateLock) {Exit-BoostLock;$updateLock=$false}
-        Start-Process @start
-        $newApp=Join-Path (Split-Path -Parent $newBat) 'playsin boost.exe'
+        if ($args.Count) {
+            $child=Start-Process @start -Wait -PassThru
+            if ($child.ExitCode -ne 0) {Write-Host '  Для завершения обновления игрового модуля открой новую версию приложения.' -ForegroundColor Yellow}
+        }
         if (Test-Path -LiteralPath $newApp -PathType Leaf) {
             Write-Host '  Для перехода на новое приложение выключи игровой режим и выйди из старой версии через трей.'
             Write-Host ('  Запусти из новой папки: '+$newApp) -ForegroundColor Cyan
         }
-        Write-Host ('  Открыта новая версия: '+$newBat+'; предыдущая сохранена: '+$PackDir)
+        Write-Host ('  Установлена новая версия: '+$launch+'; предыдущая сохранена: '+$PackDir)
         return $true
     } catch {
         Write-Host ('  Обновление не завершено: '+$_.Exception.Message) -ForegroundColor Yellow
@@ -8065,8 +8153,21 @@ function Main {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not [Environment]::Is64BitOperatingSystem) {
         Write-Host '  Нужна Windows 10/11 x64.'; return 1
     }
+    # Versions through 3.4.0 start the newly unpacked BAT with argument 9.
+    # This is an update hand-off, not an interactive trip to the service menu.
+    if ($env:P3_ARG -eq '9') {
+        if (-not (Test-Admin)) {Request-Admin;return 0}
+        try {
+            [void](Sync-BoostGameModule)
+            return 0
+        } catch {
+            Write-Host ('  Открой новую версию Boost, чтобы завершить обновление. '+$_.Exception.Message) -ForegroundColor Yellow
+            return 1
+        }
+    }
     Set-ConsoleLook
     $choice = 0
+    if ($env:P3_ARG -eq 'tools') { $choice=9 }
     $directRepair=$env:P3_ARG -eq '18'
     if ($env:P3_ARG -match '^(1|2|4|5|6|7|9|10|12|13|14|15|16|17|18)$') { $choice = [int]$env:P3_ARG }
     while ($true) {
@@ -8076,6 +8177,7 @@ function Main {
         }
         $env:P3_ARG = [string]$choice
         if (@(1, 2, 4, 5, 6, 9, 10, 12, 13, 16, 17) -contains $choice) {
+            if ($choice -eq 9) { $env:P3_ARG='tools' }
             if (-not (Test-Admin)) { Request-Admin; return 0 }
             if (-not (Test-SameUser)) { return (Stop-Nothing 'Запусти BOOST из своей учётной записи Windows.') }
         }

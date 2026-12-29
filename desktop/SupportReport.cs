@@ -22,7 +22,8 @@ internal static class SupportReport
         {
             case "apply": case "profile":case "restore":return "профиль игры";
             case "skipNext":case "saveModeSettings":case "modeSettings":return "параметры игрового режима";
-            case "modeOn":case "modeOff":case "recover":case "repairMode":return "игровой модуль";
+            case "modeOn":case "modeOff":case "recover":case "repairMode":case "syncModule":return "игровой модуль";
+            case "checkUpdate":case "chooseUpdate":case "installUpdate":return "обновление Boost";
             case "diagnostics":return "диагностика";
             case "tuneChange":case "tuneList":return "параметры Windows";
             case "findGames":case "addFound":case "pickFolder":case "library":return "библиотека игр";
@@ -42,6 +43,7 @@ internal static class SupportReport
             case "recovery":return "нужен возврат";
             case "error":return "ошибка";
             case "starting":case "transition":case "stopping":case "repairing":case "recovering":return "переключается";
+            case "updating-module":case "updating-app":return "обновляется";
             default:return "нет данных";
         }
     }

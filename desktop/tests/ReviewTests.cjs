@@ -114,10 +114,10 @@ const fs=require('node:fs'),path=require('node:path');
   await go('updates');
   for(const phase of ['on','recovery','transition','error','starting','stopping','recovering']){
    await page.evaluate(p=>window.phase(p),phase);
-   check(await page.locator('main [data-local^=menu-]:enabled').count()===0,'no update actions during '+phase);
+   check(await page.locator('main [data-local$="-update"]:disabled').count()===2&&await page.locator('main [data-local^=menu-]').count()===0,'no update actions during '+phase);
   }
   await page.evaluate(()=>phase('off'));
-  check(await page.locator('main [data-local^=menu-]:enabled').count()===3,'updates available when idle');
+  check(await page.locator('main [data-local$="-update"]:enabled').count()===2&&await page.locator('main [data-local^=menu-]').count()===0,'online and local updates available without a console when idle');
   await go('home');
   await page.evaluate(()=>emit({type:'gameMode',state:{phase:'off',unconfirmedReturn:true,detail:'Возврат не подтверждён.'}}));
   check((await getText()).includes('Проверь прошлый сеанс')&&!await page.locator('main [data-local=quick-scan]').count(),'missing journal takes priority over first visit');

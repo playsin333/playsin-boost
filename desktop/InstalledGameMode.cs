@@ -16,6 +16,7 @@ using System.Web.Script.Serialization;
 internal sealed class GameConfiguration
 {
     public string version {get;set;}
+    internal bool knownVersion {get;set;}
     public string stateVersion {get;set;}
     public string[] programs {get;set;}
     public string[] ecoPrograms {get;set;}
@@ -50,6 +51,9 @@ internal sealed class ModeState
     public bool partial {get;set;}
     public bool unconfirmedReturn {get;set;}
     public bool canStop {get;set;}
+    public bool appUpdated {get;set;}
+    public string moduleUpdate {get;set;}
+    public string moduleMessage {get;set;}
     public Dictionary<string,string> actions {get;set;}
     internal long ticket;
     internal ModeState Copy(){return (ModeState)MemberwiseClone();}
@@ -235,7 +239,7 @@ internal sealed class InstalledGameMode
         using(var process=Process.Start(info))
         {
             if(!process.WaitForExit(7000))throw new IOException("Планировщик не ответил. Проверь состояние режима перед повторным запуском.");
-            if(process.ExitCode!=0)throw new IOException("Не удалось запустить задачу BOOST ("+task+"). Проверь установку модуля и обнови служебные скрипты в пункте 9 консольного меню.");
+            if(process.ExitCode!=0)throw new IOException("Не удалось запустить задачу BOOST ("+task+"). Проверь игровой модуль в разделе «Диагностика».");
         }
     }
     private static object Field(Dictionary<string,object> state,string key)
@@ -292,6 +296,7 @@ internal sealed class InstalledGameMode
         var names=list==null?new string[0]:list.Cast<object>().Select(Convert.ToString).Where(n=>!String.IsNullOrWhiteSpace(n)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return new GameConfiguration{
             version=version.Success?version.Groups[1].Value:Convert.ToString(state["Version"]),
+            knownVersion=version.Success,
             stateVersion=Convert.ToString(state["Version"]),programs=names,
             purge=Object.Equals(Field(state,"GamePurge"),true),
             ecoPrograms=Field(state,"GameEco")==null?new string[0]:GamePrograms.Validate(Field(state,"GameEco"),true),
@@ -523,7 +528,7 @@ internal sealed class InstalledGameMode
         var state=Read();
         if(state.unconfirmedReturn)throw new InvalidOperationException(state.detail);
         if(state.phase!="off")throw new InvalidOperationException("Модуль уже занят. Автопрофиль не запущен.");
-        if(!state.supportsAuto||autoTask==null)throw new InvalidOperationException("Для автопрофилей обнови служебные скрипты в пункте 9 консольного меню BOOST.");
+        if(!state.supportsAuto||autoTask==null)throw new InvalidOperationException("Для автопрофилей проверь игровой модуль в разделе «Обновления».");
         if(profile==null||String.IsNullOrWhiteSpace(profile.Path)||!Path.IsPathRooted(profile.Path)
             ||!String.Equals(Path.GetExtension(profile.Path),".exe",StringComparison.OrdinalIgnoreCase)
             ||!String.Equals(Path.GetFullPath(profile.Path),profile.Path,StringComparison.OrdinalIgnoreCase))
@@ -531,9 +536,9 @@ internal sealed class InstalledGameMode
         string request=Path.Combine(root,"auto-request.json");
         string temp=request+"."+Guid.NewGuid().ToString("N")+".tmp";
         if((profile.Eco||(profile.Close&&profile.ClosePrograms!=null))&&!state.supportsLists)
-            throw new InvalidOperationException("Обнови игровой модуль в «Параметрах режима» для личного списка и EcoQoS.");
+            throw new InvalidOperationException("Для личного списка и EcoQoS проверь модуль в разделе «Обновления».");
         if(profile.Eco&&profile.KeepBrowsers&&!state.supportsBrowserExclusion)
-            throw new InvalidOperationException("Автопрофиль пропущен. Для исключения браузеров обнови игровой модуль в параметрах режима.");
+            throw new InvalidOperationException("Автопрофиль пропущен. Проверь обновление игрового модуля в разделе «Обновления».");
         var personal=profile.Close&&profile.ClosePrograms!=null?GamePrograms.Validate(profile.ClosePrograms,false):null;
         if(personal!=null&&personal.Length==0)throw new InvalidDataException("Список программ для закрытия пуст.");
         string payload=new JavaScriptSerializer().Serialize(new {Schema=1,profile.Path,profile.Power,profile.Downloads,profile.Close,ClosePrograms=personal,profile.Eco,profile.KeepBrowsers});

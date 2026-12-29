@@ -72,10 +72,11 @@ function moduleUpgrade(m){
  return !!m.options&&(!m.supportsLists||m.supportsBrowserExclusion===false);
 }
 function repairControl(){
+ if(['working','waiting','pending','cancelled','failed'].includes(gameMode.moduleUpdate))return moduleProgress();
  const blocked=modePending||moduleBusy||moduleTouched||!pack||busy||scanning||gameMode.unconfirmedReturn||updatesBlocked();
  const upgrade=moduleUpgrade(gameMode);
- const label=gameMode.phase==='repairing'?'Проверяем модуль…':gameMode.phase==='missing'?'Установить только игровой модуль':upgrade?'Обновить игровой модуль':'Исправить игровой модуль';
- return (upgrade?'<p class="sub">Для резервной копии сеанса и исключения браузеров нужен новый модуль. Настройки Windows сохранятся.</p>':'')+
+ const label=gameMode.phase==='repairing'?'Проверяем модуль…':gameMode.phase==='missing'?'Установить только игровой модуль':'Исправить игровой модуль';
+ return (upgrade?note('Не удалось подтвердить поддержку новых функций. Проверь версию модуля в разделе «Обновления».')+actions(link('updates','Обновления')):'')+
   actions(localBtn('repair-mode',label,false,blocked))+
   (moduleTouched?'<p class="sub">Сначала сохрани или сбрось изменения параметров режима.</p>':'')+
   (repairOutcome?repairFailed?alert(repairOutcome):'<p role="status" class="notice">'+esc(repairOutcome)+'</p>':'');

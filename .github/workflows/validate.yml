@@ -59,6 +59,10 @@ jobs:
         run: '& tests/Update.Tests.ps1'
       - name: Verify previous update readers against the published bundle
         run: '& tests/UpgradePath.Tests.ps1'
+      - name: Verify automatic module upgrade and both package sources in isolation
+        run: '& desktop/tests/Test-AutoUpdate.ps1'
+      - name: Verify the native updater and the restart between two test processes
+        run: '& desktop/tests/Test-UpdateDesktop.ps1'
       - name: Verify tuning with mocked system commands
         run: '& tests/Tuning.Tests.ps1'
       - name: Verify console repair decisions with simulated Windows settings
@@ -110,3 +114,4 @@ jobs:
       - run: node desktop/tests/SettingsTests.cjs interface.html
       - run: node desktop/tests/ReviewTests.cjs interface.html
       - run: node desktop/tests/Features34Tests.cjs interface.html
+      - run: node desktop/tests/UpdatesTests.cjs interface.html

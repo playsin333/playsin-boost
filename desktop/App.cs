@@ -21,11 +21,12 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("playsin boost")]
 [assembly: AssemblyProduct("playsin boost")]
 [assembly: AssemblyDescription("Настройка профилей игр и управление игровым режимом BOOST")]
-[assembly: AssemblyVersion("3.4.0.0")]
-[assembly: AssemblyFileVersion("3.4.0.0")]
+[assembly: AssemblyVersion("3.4.1.0")]
+[assembly: AssemblyFileVersion("3.4.1.0")]
 
 internal static class Program
 {
+    internal static bool JustUpdated;
     internal static readonly string Version=Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
     internal static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "playsin boost");
     internal static byte[] Resource(string name)
@@ -48,6 +49,10 @@ internal static class Program
             if (name != "Microsoft.Web.WebView2.Core" && name != "Microsoft.Web.WebView2.WinForms") return null;
             return Assembly.Load(Resource(name + ".dll"));
         };
+        var commands=Environment.GetCommandLineArgs();
+        if(BoostUpdates.HandleModule(commands))return;
+        if(!BoostUpdates.AcceptRestart(commands))return;
+        JustUpdated=commands.Length>1&&commands[1]==BoostUpdates.RestartCommand;
         if(Tuning33.RunHelper())return;
         if(GameSettings.TryHandleCommand(Environment.GetCommandLineArgs()))return;
         try { Start(); }
@@ -157,9 +162,12 @@ internal sealed partial class BoostWindow : Form
     private bool maximized;
     private readonly string worker = Program.Text("profile.ps1");
 
-    internal BoostWindow(InstalledGameMode gameMode)
+    private readonly Func<string,string,int> refreshModule;
+    internal BoostWindow(InstalledGameMode gameMode):this(gameMode,BoostUpdates.Sync){}
+    internal BoostWindow(InstalledGameMode gameMode,Func<string,string,int> refresh)
     {
         engine=gameMode;
+        refreshModule=refresh;
         Text = "playsin boost";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.Black;
@@ -272,6 +280,9 @@ internal sealed partial class BoostWindow : Form
             var data=json.Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
             id=Number(data,"id");
             action=Str(data,"action");
+            if((pendingOperation=="updating-app"||pendingOperation=="updating-module")&&
+               new[]{"menu","apply","restore","forget","pick","pickFolder","addFound","relocate","repairMode","tuneChange","saveModeSettings","skipNext","installUpdate"}.Contains(action))
+                throw new InvalidOperationException("Дождись завершения обновления Boost.");
             switch(action)
             {
                 case "system": result=await Task.Run((Func<object>)Hardware.Read); break;
@@ -284,6 +295,10 @@ internal sealed partial class BoostWindow : Form
                 case "cancelFind": CancelDiscovery(); result=true; break;
                 case "skipNext": result=await SetSkipNext(KnownGame(data),Flag(data,"enabled")); break;
                 case "repairMode": result=await RepairModule(); await RefreshTrayAsync(); break;
+                case "checkUpdate": result=await PreviewUpdate(false); break;
+                case "chooseUpdate": result=await PreviewUpdate(true); break;
+                case "installUpdate": await InstallUpdate(Str(data,"token")); result=true; break;
+                case "syncModule": result=await RetryModule(); break;
                 case "previewReport": result=await PreviewReport(); break;
                 case "copyReport": result=CopyReport(Str(data,"token")); break;
                 case "screenSettings":
@@ -306,7 +321,7 @@ internal sealed partial class BoostWindow : Form
                 case "pickFolder": case "addFound": case "pick": case "forget": case "relocate": result=EditLibrary(action,data); break;
                 case "profile": case "apply": case "restore": result=await Game(action,data); break;
                 case "license": result=Program.Text("notices.txt"); break;
-                case "gameMode": await RefreshTrayAsync(); result=lastMode; break;
+                case "gameMode": await RefreshTrayAsync(); clientReady=true; result=lastMode; break;
                 case "modeSettings": result=await Task.Run(()=>GameSettings.Snapshot(engine,systemFolder)); break;
                 case "saveModeSettings": result=await SaveModeSettings(data); break;
                 case "modeOn": case "modeOff":
@@ -362,7 +377,7 @@ internal sealed partial class BoostWindow : Form
     }
     private void OpenMenu(int item)
     {
-        if(!new[]{1,2,4,6,9,10,12,13,16,17}.Contains(item))throw new InvalidOperationException("Неизвестный пункт меню.");
+        if(!new[]{1,2,4,6,10,12,16}.Contains(item))throw new InvalidOperationException("Неизвестный пункт меню.");
         var status=InspectPack();
         if(status.state!="ready")throw new InvalidOperationException(status.detail);
         Process.Start(new ProcessStartInfo(scriptPath,item.ToString()){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(scriptPath)});
@@ -488,7 +503,7 @@ internal sealed partial class BoostWindow : Form
                     }
                     if(options.enabled&&((options.eco||options.close&&options.closePrograms!=null)&&!mode.supportsLists||
                         options.eco&&options.keepBrowsers&&!mode.supportsBrowserExclusion))
-                        changes.Add("Для запуска потребуется обновить игровой модуль в параметрах режима.");
+                        changes.Add("Для запуска проверь игровой модуль в разделе «Обновления».");
                 }
                 if(changes.Count==0)throw new InvalidDataException("Нет изменений.");
                 if(!Confirm(String.Join("\n",changes)+"\n\n"+path+"\n\nПодтвердить изменения?"))return null;

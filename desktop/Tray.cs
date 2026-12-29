@@ -143,6 +143,7 @@ internal sealed partial class BoostWindow
             if(IsDisposed||allowExit||closingFromMenu||pendingOperation!=null||profileBusy||savingGameSettings||tuningBusy)return;
             // Respect a changed checkbox or a removed game while scanning.
             if(profiles!=autoProfiles||!engine.IsCurrent(current))return;
+            if(scan.paths.Count==0&&scan.uncertain.Count==0&&await SyncModule(current,false))return;
             var candidate=automatic.ObserveScan(current,profiles,scan);
             UpdateTray(current);
             if(candidate==null)return;
@@ -212,6 +213,7 @@ internal sealed partial class BoostWindow
         if(current!=null){snapshot=current;ObserveSession(current);}
         var state=snapshot.Copy();
         state.finishedSessionId=finishedSession;
+        DescribeModuleUpdate(state);
         automatic.Describe(state);
         if(autoProfiles!=null)state.skipNext=autoProfiles.Where(p=>p.Skip!=null&&p.Skip.after>0).Select(p=>p.Path).ToArray();
         if(pendingOperation!=null){state.phase=pendingOperation;state.canStop=false;}
@@ -232,6 +234,8 @@ internal sealed partial class BoostWindow
             case "recovery": title="Требуется восстановление режима";break;
             case "recovering": title="Восстанавливаем настройки…";break;
             case "repairing": title="Проверяем игровой модуль…";break;
+            case "updating-module": title="Обновляем игровой модуль…";break;
+            case "updating-app": title="Обновляем приложение…";break;
             default: title="Игровой модуль недоступен";break;
         }
         tray.Text="playsin boost · "+title;

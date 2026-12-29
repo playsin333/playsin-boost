@@ -310,7 +310,7 @@ internal sealed class AutomaticMode
         else if(state.phase=="on"&&state.automatic)state.autoDetail="Автоматический режим для "+Path.GetFileName(state.autoPath)+".";
         else if(state.phase=="on")state.autoDetail="Активен ручной режим. Автопереключение приостановлено.";
         else if(!configured)state.autoDetail="Автоматическое включение можно настроить в профиле игры.";
-        else if(!state.supportsAuto)state.autoDetail=state.options==null?"Сначала установи игровой модуль BOOST.":"Для автоматического режима обнови служебные скрипты в пункте 9 консольного меню BOOST.";
+        else if(!state.supportsAuto)state.autoDetail=state.options==null?"Сначала установи игровой модуль BOOST.":"Для автоматического режима проверь раздел «Обновления».";
         else if(paused)state.autoDetail="Пауза до выхода из запущенных игр.";
         else if(skipActive.Length>0)state.autoDetail="Пропускаем автопрофиль до выхода из игры: "+String.Join(", ",skipActive.Select(Path.GetFileName))+".";
         else if(failure.Length>0)state.autoDetail=failure+" Повторим после перезапуска игры.";

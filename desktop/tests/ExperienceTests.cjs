@@ -134,9 +134,11 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await nav('updates');
   await page.evaluate(()=>emit({type:'packStatus',packStatus:{state:'mismatch',detail:'Другая версия BAT'}}));
   await has('Другая версия BAT');
-  assert(await page.isDisabled('[data-local=menu-17]'));
+  assert(await page.isEnabled('[data-local=choose-update]'));
+  assert.equal(await page.locator('[data-local=menu-17]').count(),0);
   await page.evaluate(()=>emit({type:'packStatus',packStatus:{state:'ready'}}));
-  assert(await page.isEnabled('[data-local=menu-17]'));
+  assert(await page.isEnabled('[data-local=choose-update]'));
+  assert(!(await page.innerText('main')).includes('Другая версия BAT'));
   await nav('about');
   await click('label:has([data-pref=motion])');
   assert(await page.evaluate(()=>document.documentElement.classList.contains('still')));

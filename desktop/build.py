@@ -18,9 +18,9 @@ DIGEST = "ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74"
 DLLS = ["Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll"]
 SOURCES = ("App.cs", "Tray.cs", "InstalledGameMode.cs", "AutomaticMode.cs", "Library.cs", "Diagnostics.cs", "Pulse.cs",
            "TuneItem.cs", "TuneJournal.cs", "UserSettings.cs", "Tuning33.cs", "Graphics33.cs", "Power33.cs", "GameSettings.cs", "ModuleReadiness.cs",
-           "GameDiscovery.cs", "SupportReport.cs", "DesktopActions.cs")
+           "GameDiscovery.cs", "SupportReport.cs", "DesktopActions.cs", "Updates.cs", "UpdateWindow.cs")
 MANIFEST = """<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-<assemblyIdentity name="PlaysinBoost" version="3.4.0.0" processorArchitecture="amd64" type="win32"/>
+<assemblyIdentity name="PlaysinBoost" version="3.4.1.0" processorArchitecture="amd64" type="win32"/>
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
 <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application></compatibility>
 <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application>
@@ -70,7 +70,7 @@ def interface():
         "/* SHELL */": (HERE / "shell.js").read_text("utf-8"),
         "/* ART */": (HERE / "landscape.js").read_text("utf-8"),
         "/* DESKTOP */": (HERE / "desktop.js").read_text("utf-8").replace(
-            "/* SETTINGS */", "\n".join((HERE / name).read_text("utf-8") for name in ("settings.js", "mode-options.js", "game-tools.js"))),
+            "/* SETTINGS */", "\n".join((HERE / name).read_text("utf-8") for name in ("settings.js", "mode-options.js", "game-tools.js", "updates.js"))),
     }
     template = (HERE / "index.html").read_text("utf-8")
     if (HERE / "desktop.js").read_text("utf-8").count("/* SETTINGS */") != 1:
@@ -88,14 +88,20 @@ $source=[IO.File]::ReadAllText($env:PLAYSIN_INPUT)
 $common=[regex]::Match($source,"(?ms)^\x24CommonCode = @'\r?\n(.*?)^'@").Groups[1].Value
 $names=@('Initialize-BoostGraphicsNative','Split-RegPath','Open-RegBase','Get-RegValue','Convert-RegData','Set-RawReg','Remove-RawReg','Write-JsonAtomic','Write-BoostTextAtomic','Read-Json','Get-RtssDirectory','Get-GpuPreference','Get-SingleGameGpu','Set-SingleGameGpu','Get-SingleGameBackup','Get-SingleGameRestoreInfo','Get-SingleGameValue','Save-SingleGameValue')
 $discovery=@('Split-RegPath','Open-RegBase','Get-RegValue','Get-GameFolders')
+$update=@('Read-Json','Get-BoostUpdateSource','Get-OnlineBoostRelease','Receive-BoostUpdateFile','Save-OnlineBoostRelease','Get-BoostPackage','Install-BoostPackage','Test-GameRepairWorker','Assert-GameRepairIdle','Enter-BoostLock','Exit-BoostLock')
+$module=@('Test-SameUser','Q','Get-NestedText','Get-DesktopGameRevision','Test-GameRepairWorker','Assert-GameRepairIdle','Get-GameRepairUser','Get-GameTaskDefinitions','Get-GameRepairTasks','Register-P3Task','Sync-BoostGameModule')
+$blocks=@{}
 $definitions=@{}
 foreach($unit in @($common,$source)){
     $tokens=$null;$errors=$null
     $tree=[Management.Automation.Language.Parser]::ParseInput($unit,[ref]$tokens,[ref]$errors)
     if($errors.Count){throw $errors[0].Message}
     foreach($fn in $tree.EndBlock.Statements){
-        if($fn -is [Management.Automation.Language.FunctionDefinitionAst] -and ($names -contains $fn.Name -or $discovery -contains $fn.Name)){
+        if($fn -is [Management.Automation.Language.FunctionDefinitionAst] -and ($names -contains $fn.Name -or $discovery -contains $fn.Name -or $update -contains $fn.Name -or $module -contains $fn.Name)){
             $definitions[$fn.Name]=$fn.Extent.Text
+        }
+        if($fn -is [Management.Automation.Language.AssignmentStatementAst] -and $fn.Left.Extent.Text -in @('$CommonCode','$NestedCode','$GameBody')) {
+            $blocks[$fn.Left.Extent.Text]=$fn.Extent.Text
         }
         if($fn -is [Management.Automation.Language.AssignmentStatementAst] -and $fn.Left.Extent.Text -eq '$GameExeNames'){$games=$fn.Extent.Text}
     }
@@ -115,6 +121,28 @@ $folders=@(Get-GameFolders $status -LocalDrives $Drives -SearchToken $Token)
 @{folders=$folders; issues=$status.Issues.Count; names=$GameExeNames} | ConvertTo-Json -Compress -Depth 4
 '@
 [IO.File]::WriteAllText((Join-Path ([IO.Path]::GetDirectoryName($env:PLAYSIN_WORKER)) 'discovery.ps1'),$scan.Replace('# <known-executables>',$games).Replace('# <discovery-functions>',$code),[Text.UTF8Encoding]::new($false))
+function Write-Worker([string]$name,[string]$text) {
+    $errors=$null
+    [void][Management.Automation.Language.Parser]::ParseInput($text,[ref]$null,[ref]$errors)
+    if ($errors.Count) {throw $errors[0].Message}
+    [IO.File]::WriteAllText((Join-Path ([IO.Path]::GetDirectoryName($env:PLAYSIN_WORKER)) $name),$text,[Text.UTF8Encoding]::new($false))
+}
+function Select-Definitions($list) {
+    return (@(foreach($name in $list){if(!$definitions.ContainsKey($name)){throw "Missing $name"};$definitions[$name]}) -join [Environment]::NewLine)
+}
+$templateDir=[IO.Path]::GetDirectoryName($env:PLAYSIN_TEMPLATE)
+$updateSource=[IO.File]::ReadAllText((Join-Path $templateDir 'updater.ps1'))
+Write-Worker 'updater.ps1' ($updateSource.Replace('# <update-functions>',(Select-Definitions $update)))
+# Only fixed declarations, worker bodies as data and selected functions go
+# into the elevated helper. No external BAT is needed or executed by it.
+$constants=[regex]::Match($source,'(?ms)^# @brand-begin.*?^\$GuidRx[^\r\n]+').Value
+$signature=[regex]::Match($source,'(?ms)^:: =+.*?^:: =+[^\r\n]*').Value
+if(!$constants -or !$signature -or $blocks.Count -ne 3){throw 'Missing game module definitions'}
+$constants=$constants.Replace('Split-Path -Parent $env:P3_SELF','$ImageDirectory').Replace('Join-Path $env:SystemDrive $BR.Tag','$InstallRoot')
+$moduleSource=[IO.File]::ReadAllText((Join-Path $templateDir 'module-update.ps1'))
+$moduleSource=$moduleSource.Replace('# <module-constants>',$constants).Replace('# <signature>',$signature)
+foreach($name in $blocks.Keys){$moduleSource=$moduleSource.Replace('# <'+$name+'>',$blocks[$name])}
+Write-Worker 'module-update.ps1' ($moduleSource.Replace('# <module-functions>',(Select-Definitions $module)))
 """
     env = dict(os.environ, PLAYSIN_INPUT=str(ROOT/"PLAYSIN BOOST 3.0.bat"), PLAYSIN_TEMPLATE=str(HERE/"profile.ps1"), PLAYSIN_WORKER=str(folder/"profile.ps1"))
     subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],check=True,env=env)
@@ -145,7 +173,7 @@ def build(out,sdk):
         (folder/"app.manifest").write_text(MANIFEST,encoding="utf-8")
         (folder/"launcher.sha256").write_bytes(hashlib.sha256((ROOT/"PLAYSIN BOOST 3.0.bat").read_bytes()).digest())
         (folder/"sources.sha256").write_bytes(source_stamp())
-        resources = DLLS+["launcher.sha256","sources.sha256","WebView2Loader.dll","notices.txt","interface.html","profile.ps1","discovery.ps1","tray-on.ico"]
+        resources = DLLS+["launcher.sha256","sources.sha256","WebView2Loader.dll","notices.txt","interface.html","profile.ps1","discovery.ps1","updater.ps1","module-update.ps1","tray-on.ico"]
         binary=folder/"playsin boost.exe"
         subprocess.run([str(csc),"/nologo","/utf8output","/optimize+","/target:winexe","/platform:x64","/codepage:65001",
                         "/win32icon:logo.ico","/win32manifest:app.manifest","/out:"+str(binary),

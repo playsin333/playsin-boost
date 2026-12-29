@@ -61,7 +61,7 @@ window.playsinDesktop=(()=>{
  const gameName=path=>name(path).replace(/\.exe$/i,'');
  const aliases={cs2:'Counter-Strike 2',dota2:'Dota 2',gta5:'Grand Theft Auto V',gta5_enhanced:'Grand Theft Auto V Enhanced',r5apex:'Apex Legends',cyberpunk2077:'Cyberpunk 2077',valorant:'VALORANT','valorant-win64-shipping':'VALORANT','fortniteclient-win64-shipping':'Fortnite',tslgame:'PUBG',eldenring:'Elden Ring'};
  const friendly=path=>{const key=gameName(path).toLowerCase();return Object.hasOwn(aliases,key)?aliases[key]:gameName(path)};
- const titles={loading:'Проверяем…',off:'Выключен',on:'Включён',starting:'Включается…',stopping:'Выключается…',transition:'Переключается…',missing:'Нужен модуль',error:'Недоступен',recovery:'Нужно восстановление',recovering:'Восстанавливаем…',repairing:'Проверяем модуль…'};
+ const titles={loading:'Проверяем…',off:'Выключен',on:'Включён',starting:'Включается…',stopping:'Выключается…',transition:'Переключается…',missing:'Нужен модуль',error:'Недоступен',recovery:'Нужно восстановление',recovering:'Восстанавливаем…',repairing:'Проверяем модуль…','updating-module':'Обновляем модуль…','updating-app':'Обновляем Boost…'};
  const clocks=t=>{
   const date=new Date(t);
   return Number.isFinite(date.getTime())?date.toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'Дата неизвестна';
@@ -72,7 +72,7 @@ window.playsinDesktop=(()=>{
  let lastGame=saved('lastGame'),search='',modePending=false,packRevision=0;
  const enabled=p=>automatic.some(v=>v.toLowerCase()===p.toLowerCase());
  const updatesBlocked=()=>gameMode.unconfirmedReturn||!['off','missing'].includes(gameMode.phase);
- const menu=(n,text,primary=false)=>localBtn('menu-'+n,text,primary,!pack||([9,13,17].includes(n)&&updatesBlocked()));
+ const menu=(n,text,primary=false)=>localBtn('menu-'+n,text,primary,!pack||installingBoost());
  const alert=t=>t?'<div role="alert" class="notice warn">'+icon('warn')+'<span>'+esc(t)+'</span></div>':'';
  const badge=(text,level='info')=>'<span class="badge '+level+'">'+esc(text)+'</span>';
  const modeTitle=()=>gameMode.unconfirmedReturn?'Возврат не подтверждён':gameMode.phase==='on'&&gameMode.partial?'Включён частично':titles[gameMode.phase]||'Недоступен';
@@ -229,7 +229,7 @@ window.playsinDesktop=(()=>{
   const warnings=scan?.filter(f=>f.level==='warn')||[];
   const unknown=scan?.filter(f=>f.level==='unknown').length||0;
   const statusLine=scan?((scanError?'Предыдущий замер · ':'')+'Требуют внимания · '+warnings.length+(unknown?'   /   Без данных · '+unknown:'')+'   /   '+clocks(scanAt)):'Проверить питание, экран и готовность к игре';
-  return title+overview()+matchPanel()+alert(libraryError||modeError||hardwareError)+
+  return title+updateSummary()+overview()+matchPanel()+alert(libraryError||modeError||hardwareError)+
     '<div class="homegrid">'+list+pulsePanel()+'</div>'+
     (paths.length?'<div class="strip">'+rowlink('selfcheck','Диагностика',statusLine)+rowlink('history','История и откат','Проверить последние изменения')+'</div>':'');
  }
@@ -247,6 +247,7 @@ window.playsinDesktop=(()=>{
   if(Array.isArray(value.skipNext))nextSkips=value.skipNext;
   activeSkips=Array.isArray(value.skipActive)?value.skipActive:[];
   gameMode=value;footer();
+  if(value.moduleUpdate==='updated'&&before.moduleUpdate!=='updated'&&!moduleTouched&&moduleInfo&&!moduleBusy)getOptions(true);
   if(value.phase==='on'){matchKey='';lastMatch=null}
   if(value.phase==='recovery')observeFinished(value.sessionId,true);
   if(['off','missing'].includes(value.phase))observeFinished(value.finishedSessionId||before.sessionId);
@@ -280,7 +281,7 @@ window.playsinDesktop=(()=>{
    (m.detail?note(m.detail):'')+
    (active?line('Активная игра',m.gamePath||m.autoPath||m.processName||'Ждём запуск игры…',m.processId?tag('PID '+m.processId):''):'')+
    actions(...controls,localBtn('hide','Скрыть в трей'))+alert(modeError)+matchPanel()+actionDetails(m)+
-   (modeError||repairOutcome||moduleUpgrade(m)?repairControl():'')+
+   (m.moduleMessage?moduleProgress():modeError||repairOutcome||moduleUpgrade(m)?repairControl():'')+
    section('Автопрофили',line('Включено для игр · '+automatic.length,m.autoDetail||'Настрой запуск в профиле игры.')+
     (m.detected?.length?line('Сейчас запущены',m.detected.map(gameName).join(', ')):'')+
     rowlink('library','Мои игры','Выбрать EXE и действия при запуске.'))+needPack();
@@ -349,8 +350,8 @@ window.playsinDesktop=(()=>{
       line('Видеокарта',live.gpuNote||'Предпочтение Windows для этого EXE.',gpu)+fpsControls(fps,d,blocked)+
       (twins.length>1?alert('Профиль RTSS общий для всех файлов с именем '+name(activePath)+'. Таких игр в библиотеке · '+twins.length):''))+
      section('На время игры',autoChoices+skipControl(d)+mini('mode-options','Параметры режима'))+'</div>'+
-    (d.enabled&&(!gameMode.supportsAuto||((d.eco||d.close&&d.closePrograms!=null)&&!gameMode.supportsLists)||(d.eco&&d.keepBrowsers&&!gameMode.supportsBrowserExclusion))?note(gameMode.options?'Обнови игровой модуль для новых действий.':'Автопрофиль заработает после установки игрового модуля.')+
-    '<div class="actions module-upgrade">'+link('mode-options',gameMode.options?'Обновить модуль':'Установить модуль')+'</div>'+needPack():'')+
+    (d.enabled&&(!gameMode.supportsAuto||((d.eco||d.close&&d.closePrograms!=null)&&!gameMode.supportsLists)||(d.eco&&d.keepBrowsers&&!gameMode.supportsBrowserExclusion))?note(gameMode.options?(gameMode.moduleMessage||'Для новых действий проверь игровой модуль в разделе «Обновления».'):'Автопрофиль заработает после установки игрового модуля.')+
+    '<div class="actions module-upgrade">'+(gameMode.options?link('updates','Обновления'):link('mode-options','Установить модуль'))+'</div>'+(gameMode.options?'':needPack()):'')+
     (d.enabled&&gameMode.supportsAuto&&!(d.power&&opts?.power||d.downloads&&opts?.downloads||d.close&&(d.closePrograms??opts?.programs)?.length||d.eco&&opts?.ecoPrograms?.length)?note('Пока включено только отслеживание игры. Выбери действия выше или подготовь их в параметрах режима.')+actions(link('mode-options','Параметры режима')):'')+
     '<div id="draft-review"></div><div class="savegroup">'+localBtn('apply','Применить изменения',true,true)+localBtn('discard','Сбросить ввод',false,busy)+
     '<span class="sub" id="hint"></span></div>'+
@@ -427,16 +428,7 @@ window.playsinDesktop=(()=>{
   if(help)help.textContent=!ok?'':num>0?(1000/num).toLocaleString('ru-RU',{maximumFractionDigits:2})+' мс на кадр при достижении лимита.':'0 снимает ограничение кадров RTSS.';
  }
  function tools(id){
-  if(id==='updates'||id==='tools-update'){
-   const version=gameMode.options?.version;
-   return head('Обновления','Приложение '+appVersion+(version?'   /   Игровой модуль '+version:''))+
-    (packInfo?.folder?'<p class="sub folder">'+esc(packInfo.folder)+'</p>':'')+
-    (updatesBlocked()?alert(gameMode.phase==='loading'?'Проверяем состояние игрового режима…':'Сначала заверши игровой сеанс и проверь возврат временных настроек.')+actions(link('mode','Игровой режим')):'')+
-    section('Комплект Boost',line('Онлайн-обновление','Проверить версию и скачать новый комплект.',menu(13,'Проверить',true))+
-     line('Локальный архив','Проверить скачанный ZIP без подключения к сети.',menu(17,'Выбрать ZIP')))+
-    section('Установленные компоненты',line('Игровой модуль и откат','Обновить служебные скрипты без повторной настройки Windows.',menu(9,'Обновить скрипты')))+
-    note('После обновления закрой прежнюю версию через трей и открой playsin boost.exe из новой папки.')+needPack();
-  }
+  if(id==='updates'||id==='tools-update')return updatesPage();
   return windowsScreen();
  }
  function refresh(){if(['home','pc','game','library','exit','mode','mode-options','updates','presets','history','rollback','selfcheck','after','checker','manual','memory','background','graphics','system','plan','result','tools-update'].includes(current))render()}
@@ -548,6 +540,7 @@ window.playsinDesktop=(()=>{
   }
   const el=e.target.closest('[data-local],[data-entry],[data-filter]');if(!el||el.disabled)return;
   const action=el.dataset.local;
+  if(['check-update','choose-update','install-update','cancel-update','retry-module'].includes(action)){await updateCommand(action);return}
   if(action==='find-games'){await findGames();return}
   if(action==='cancel-find'||action==='dismiss-find'){await cancelFind();return}
   if(action==='skip-next'){await toggleSkip();return}
@@ -628,6 +621,7 @@ window.playsinDesktop=(()=>{
  });
  return {
   screen(id){
+   if(installingBoost())return updatesPage();
    if(id==='home')return home();
    if(id==='pc')return pc();
    if(id==='library')return library();
@@ -637,10 +631,11 @@ window.playsinDesktop=(()=>{
    if(['selfcheck','after','checker'].includes(id))return diagnosticPage();
    if(['updates','tools-update','presets','manual','memory','background','graphics','system','plan','result'].includes(id))return tools(id);
    if(id==='exit')return head('Завершить работу?','Скрой окно в трей, чтобы сохранить наблюдение за играми.')+
-     actions(localBtn('exit',gameMode.canStop||gameMode.phase==='on'?'Выключить режим и выйти':'Выйти из playsin boost',true,['starting','stopping','recovering','transition','repairing'].includes(gameMode.phase)),localBtn('hide','Скрыть в трей'));
+     actions(localBtn('exit',gameMode.canStop||gameMode.phase==='on'?'Выключить режим и выйти':'Выйти из playsin boost',true,['starting','stopping','recovering','transition','repairing','updating-module','updating-app'].includes(gameMode.phase)),localBtn('hide','Скрыть в трей'));
   },
   afterRender(id){
    modeDeferred=false;
+   if(installingBoost()){footer();return}
    const arrived=lastScreen!==id;lastScreen=id;
    if(id==='game')updateApply();
    if(arrived){
