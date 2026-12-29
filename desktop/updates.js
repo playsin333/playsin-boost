@@ -2,6 +2,45 @@
 // the user. Installation requires the identifier of the preview just shown.
 let nextRelease=null,updateAction='',updateProblem='',updateNotice='';
 const installingBoost=()=>updateAction==='install-update'||gameMode.phase==='updating-app';
+// The banner lives outside the current page. A late reply must not replace
+// the user's text field, selection, scroll position or active manual preview.
+let startupOffer=false,manualLookup=false;
+const onUpdatePage=()=>current==='updates'||current==='tools-update';
+const updateBusy=()=>busy||modePending||moduleBusy||tuneBusy||scanning||findingGames;
+async function checkAtStartup(){
+ let release;
+ try{release=await request('startupUpdate')}catch{return}
+ if(manualLookup||!release?.token||!release.version||release.local)return;
+ nextRelease=release;
+ startupOffer=true;
+ refreshUpdateControls();
+}
+function refreshUpdateControls(){
+ if(onUpdatePage())render();
+ else syncUpdateOffer();
+}
+function syncUpdateOffer(){
+ const banner=$('.release-offer');
+ banner.hidden=!startupOffer||!nextRelease||onUpdatePage()||installingBoost();
+ if(banner.hidden)return;
+ const issue=gameMode.phase==='loading'?'Проверяем состояние игрового режима…':
+  gameMode.phase==='updating-module'?'Обновляем игровой модуль…':
+  gameMode.phase==='error'?'Проверь состояние игрового режима перед обновлением.':
+  updatesBlocked()?'Сначала заверши игровой сеанс и проверь возврат настроек.':
+  pendingEdits().length?'Сохрани или сбрось изменения перед обновлением.':
+  updateBusy()||updateAction?'Дождись завершения текущего действия.':'';
+ const put=(selector,value)=>{
+  const el=banner.querySelector(selector);
+  if(el.textContent!==value)el.textContent=value;
+ };
+ put('h2','Доступен Boost '+nextRelease.version);
+ const source=nextRelease.source==='raw.githubusercontent.com'?'GitHub':nextRelease.source;
+ put('.sub','После обновления Boost перезапустится. Источник — '+source+'.');
+ banner.querySelector('.sub').title=nextRelease.source;
+ put('.release-issue',issue||updateProblem);
+ banner.querySelector('.release-issue').hidden=!issue&&!updateProblem;
+ banner.querySelector('[data-local=accept-update]').disabled=!!issue;
+}
 function pendingEdits(){
  const links=[];
  if(drafts.size)links.push(link('library','Черновики игр'));
@@ -14,7 +53,7 @@ function moduleProgress(){
  if(!m.moduleMessage)return '';
  const retry=['cancelled','failed'].includes(m.moduleUpdate);
  const label=m.moduleUpdate==='cancelled'?'Продолжить обновление':'Повторить обновление';
- const blocked=!!updateAction||modePending||busy||moduleBusy||scanning||updatesBlocked();
+ const blocked=!!updateAction||updateBusy()||updatesBlocked();
  return '<div class="module-progress" role="status">'+
   (retry?alert(m.moduleMessage)+actions(localBtn('retry-module',label,true,blocked),
    m.moduleUpdate==='failed'&&current!=='selfcheck'?link('selfcheck','Диагностика'):''):note(m.moduleMessage))+'</div>';
@@ -27,7 +66,7 @@ function updateSummary(){
 }
 function updatesPage(){
  const m=gameMode,version=m.options?.version,edits=pendingEdits();
- const blocked=updatesBlocked()||modePending||!!updateAction||busy||moduleBusy||tuneBusy;
+ const blocked=updatesBlocked()||!!updateAction||updateBusy();
  const checking=updateAction==='check-update',choosing=updateAction==='choose-update';
  const preparing=installingBoost(),syncing=m.phase==='updating-module';
  const intro=head('Обновления','Приложение '+appVersion+(version?'   /   Игровой модуль '+version:''));
@@ -45,7 +84,7 @@ function updatesPage(){
     note('Boost сохранит старую папку и настройки. Если запись рядом с программой запрещена, новая версия откроется из папки пользователя. '+description)+
     (next.local?note('Устанавливай только архив, которому доверяешь.'):'')+
     (edits.length?alert('Перед перезапуском сохрани или сбрось изменения.')+actions(...edits):'')+
-    actions(localBtn('install-update','Обновить и перезапустить',true,blocked||!!edits.length||scanning),
+    actions(localBtn('install-update','Обновить и перезапустить',true,blocked||!!edits.length),
      localBtn('cancel-update','Отмена',false,!!updateAction))):
     section('Обновить Boost',
      line('Онлайн-обновление','Проверить версию без установки.',localBtn('check-update',checking?'Проверяем…':'Проверить',true,blocked))+
@@ -55,9 +94,15 @@ function updatesPage(){
    (packInfo?.state==='mismatch'?note(packInfo.detail+' Обновление из этого окна доступно.'):''));
 }
 async function updateCommand(action){
- if(action==='cancel-update'){nextRelease=null;updateProblem=updateNotice='';refresh();return}
- if(updateAction||updatesBlocked()||busy||modePending||moduleBusy||tuneBusy)return;
- if(action==='install-update'&&(!nextRelease||pendingEdits().length||scanning))return;
+ if(action==='cancel-update'){
+  if(installingBoost())return;
+  nextRelease=null;startupOffer=false;updateProblem=updateNotice='';
+  refreshUpdateControls();
+  return;
+ }
+ if(updateAction||updatesBlocked()||updateBusy())return;
+ if(action==='install-update'&&(!nextRelease||pendingEdits().length))return;
+ if(action==='choose-update'||action==='check-update')manualLookup=true;
  updateAction=action;updateProblem=updateNotice='';render();
  try{
   if(action==='retry-module'){
@@ -73,5 +118,5 @@ async function updateCommand(action){
  }catch(e){
   if(action==='retry-module')notice=e.message;
   else updateProblem=e.message;
- }finally{updateAction='';refresh()}
+ }finally{updateAction='';if(action==='install-update')render();else refresh()}
 }

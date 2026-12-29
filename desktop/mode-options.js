@@ -9,7 +9,7 @@ function hasName(list,name){return list.some(n=>n.toLowerCase()===name.toLowerCa
 function omitName(list,name){return list.filter(n=>n.toLowerCase()!==name.toLowerCase())}
 async function getOptions(force=false){
  if(moduleBusy||(!force&&moduleInfo))return;
- moduleBusy=true;moduleProblem='';moduleMessage='';
+ moduleBusy=true;moduleProblem='';moduleMessage='';syncUpdateOffer();
  try{
   const info=await request('modeSettings');
   if(!info?.state||!Array.isArray(info.choices))throw new Error('Не удалось прочитать параметры модуля.');
@@ -18,6 +18,7 @@ async function getOptions(force=false){
  }catch(e){moduleProblem=e.message}
  finally{
   moduleBusy=false;
+  refreshUpdateControls();
   if(current==='mode-options')render();
   if(current==='game'&&live&&draft().enabled){
    if(document.activeElement?.matches('#local-fps,#local-gpu'))modeDeferred=true;

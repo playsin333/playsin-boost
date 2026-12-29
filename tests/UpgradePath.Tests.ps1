@@ -60,7 +60,7 @@ function Test-ExistingClient([string]$P3Version) {
     Write-Output ("PASS: "+$P3Version+" -> "+$release.Version+" via manifest and ZIP, "+$count+" files, isolated extraction.")
 }
 try {
-    foreach ($version in @('3.0.18','3.1.0','3.2.0','3.3.0','3.4.0','3.4.1')) {Test-ExistingClient $version}
+    foreach ($version in @('3.0.18','3.1.0','3.2.0','3.3.0','3.4.0','3.4.1','3.4.2')) {Test-ExistingClient $version}
 } finally {
     if ($work.StartsWith($base,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($work) -match '^up-[0-9a-f]{12}$') {
         [IO.Directory]::Delete($work,$true)

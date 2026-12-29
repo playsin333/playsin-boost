@@ -29,6 +29,13 @@ const assert=require('node:assert/strict');
      calls.push(m);
      const finish=(result,error)=>setTimeout(()=>onMessage({data:{id:m.id,result:structuredClone(result),error}}),5);
      switch(m.action){
+      case 'startupUpdate':
+       window.finishStartup=(state='available')=>setTimeout(()=>{
+        const result=state==='available'?{version:'3.4.99',source:'raw.githubusercontent.com',token:'startup',local:false}:null;
+        onMessage({data:{id:m.id,result,error:state==='offline'?'Нет подключения.':null}});
+        window.replied=true;
+       },1);
+       return;
       case 'checkUpdate':return remote==='current'?finish({current:true}):remote==='failure'?finish(null,'Нет подключения.'):
        finish({version:'3.4.99',source:'raw.githubusercontent.com',token:'online',local:false});
       case 'chooseUpdate':return zip?finish({version:'3.4.99',source:'Local <Boost> & ZIP.zip',token:'offline',local:true}):finish({cancelled:true});
@@ -57,7 +64,7 @@ const assert=require('node:assert/strict');
   await page.goto(url);await page.waitForSelector('[data-local=pick]:enabled');
   await go('updates');await has('Игровой модуль не установлен');
   check(await control('check-update').isEnabled()&&await control('choose-update').isEnabled(),'standalone EXE can use both update paths');
-  check(!(await sent('checkUpdate')).length&&!(await text()).includes('BAT'),'opening page performs no network request and requires no BAT');
+  check((await sent('startupUpdate')).length===1&&!(await sent('checkUpdate')).length&&!(await text()).includes('BAT'),'only one startup lookup, opening the updates page does not repeat it');
   await click('check-update');await has('последняя версия');
   check(!(await sent('installUpdate')).length,'current version does not start installation');
   await page.evaluate(()=>window.remote='failure');await click('check-update');await has('Нет подключения.');
@@ -99,6 +106,76 @@ const assert=require('node:assert/strict');
   await go('home');await has('Повторить обновление');
   check(await control('retry-module').isEnabled(),'retry also reachable on overview');
   check(!(await sent('menu')).length&&!(await sent('repairMode')).length&&!(await sent('saveModeSettings')).length,'normal update never opens a console or runs setup');
+  // Slow startup response, with the user already typing on a different screen.
+  const offer=page.locator('.release-offer');
+  const accept=control('accept-update');
+  const startup=()=>page.evaluate(()=>window.finishStartup());
+  const restart=async()=>{
+   await page.reload();
+   await page.waitForSelector('[data-local=pick]:enabled');
+   await page.waitForFunction(()=>typeof window.finishStartup==='function');
+  };
+  await restart();
+  check((await sent('startupUpdate')).length===1&&!await offer.isVisible(),'initial read neither blocks navigation nor shows a loading banner');
+  await go('library');await page.click('[data-entry]');await page.fill('#local-fps','123');
+  await page.evaluate(()=>window.editing=document.querySelector('#local-fps'));
+  await startup();await offer.waitFor();
+  check(await page.evaluate(()=>document.activeElement===window.editing&&window.editing.value==='123'),'late offer preserves focused field and draft');
+  check(await accept.isDisabled()&&(await offer.innerText()).includes('Сохрани'),'offer protects game edits');
+  await go('home');check(await accept.isDisabled(),'draft remains protected on overview');
+  await go('library');await page.click('[data-entry]');await page.waitForSelector('#local-fps:enabled');
+  await click('discard');await go('home');
+  await page.waitForSelector('[data-local=accept-update]:enabled');
+  check((await sent('startupUpdate')).length===1&&!(await sent('installUpdate')).length,'navigation does not repeat lookup or auto-install');
+  await page.evaluate(()=>window.change({phase:'on',canStop:true}));
+  check(await accept.isDisabled(),'game blocks the one-click action');
+  await page.evaluate(()=>window.change({phase:'off',canStop:false,unconfirmedReturn:true}));
+  check(await accept.isDisabled(),'unconfirmed session blocks the one-click action');
+  await page.evaluate(()=>window.change({phase:'updating-module',unconfirmedReturn:false}));
+  check(await accept.isDisabled(),'module update takes priority');
+  await page.evaluate(()=>window.change({phase:'off'}));
+  await page.waitForSelector('[data-local=accept-update]:enabled');
+  if(process.env.BOOST_SCREENS)await page.screenshot({path:path.join(process.env.BOOST_SCREENS,'startup-update.png'),animations:'disabled'});
+  for(const width of [1220,760,360]){
+   await page.setViewportSize({width,height:720});
+   check(await offer.evaluate(e=>{
+    const r=e.getBoundingClientRect(),b=e.querySelector('.solid').getBoundingClientRect();
+    return e.scrollWidth<=e.clientWidth+1&&r.bottom<=document.querySelector('main').getBoundingClientRect().top+1&&
+     b.right<=r.right&&b.left>=r.left&&b.bottom<=r.bottom+1;
+   }),'startup offer and actions fit '+width);
+  }
+  if(process.env.BOOST_SCREENS)await page.screenshot({path:path.join(process.env.BOOST_SCREENS,'startup-narrow.png'),animations:'disabled'});
+  await page.setViewportSize({width:1150,height:760});
+  await click('defer-update');await go('pc');await go('home');
+  await page.evaluate(()=>window.change({phase:'off'}));
+  check(!await offer.isVisible()&&!(await sent('installUpdate')).length&&(await sent('startupUpdate')).length===1,'Later defers for the session, including new mode snapshots');
+  await go('updates');check(await control('check-update').isEnabled(),'manual checks remain available after Later');
+  await go('home');await restart();await startup();await offer.waitFor();
+  check((await offer.innerText()).includes('3.4.99')&&(await offer.innerText()).includes('GitHub')&&await offer.locator('.sub').getAttribute('title')==='raw.githubusercontent.com','new run shows release and source');
+  await page.evaluate(()=>{const b=document.querySelector('[data-local=accept-update]');b.click();b.click()});
+  await has('готовим перезапуск');
+  const one=await sent('installUpdate');
+  check(one.length===1&&one[0].token==='startup'&&Object.keys(one[0]).length===3&&
+    await page.evaluate(()=>current==='home')&&!(await sent('checkUpdate')).length,'one click starts exactly one verified plan from home');
+  await page.evaluate(()=>window.failInstall());
+  await offer.getByText('Архив изменился.').waitFor();
+  check(await accept.isEnabled()&&await control('pick').isVisible(),'install error is shown inline with retry and original page');
+  await click('accept-update');await has('готовим перезапуск');
+  check((await sent('installUpdate')).length===2,'retry after interrupted staging');
+  await page.evaluate(()=>window.failInstall());await offer.waitFor();
+  for(const result of ['offline','current']){
+   await restart();await page.evaluate(x=>window.finishStartup(x),result);
+   await page.waitForFunction(()=>window.replied);
+   check(!await offer.isVisible()&&!(await text()).includes('Нет подключения')&&!(await sent('installUpdate')).length,'silent startup when '+result);
+   await go('updates');await click('check-update');await has('последняя версия');await go('home');
+  }
+  await restart();
+  await go('updates');await page.evaluate(()=>window.zip=true);await click('choose-update');await has('Local <Boost>');
+  await startup();await page.waitForFunction(()=>window.replied);
+  check((await text()).includes('Local <Boost>')&&!await offer.isVisible(),'late automatic reply never overwrites a manual ZIP');
+  await click('install-update');await has('готовим перезапуск');
+  check((await sent('installUpdate'))[0]?.token==='offline','selected ZIP token wins the race');
+  await page.evaluate(()=>window.failInstall());await has('Архив изменился.');
   check(!failures.length,'no script failures '+failures.join(', '));
   console.log('PASS: '+passed+' unified desktop update checks');
  }finally{await browser.close()}

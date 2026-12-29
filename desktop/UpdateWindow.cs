@@ -7,6 +7,8 @@ using System.Windows.Forms;
 internal sealed partial class BoostWindow
 {
     private UpdatePlan updatePreview;
+    private Task<UpdatePlan> startupCheck;
+    private bool manualPreview;
     private bool checkingUpdate,clientReady;
     private string autoAttempt,moduleStatus,moduleMessage;
     private string ModuleReminder {get{return Path.Combine(Program.Data,"module-update-later.txt");}}
@@ -19,9 +21,25 @@ internal sealed partial class BoostWindow
     {
         if(!BoostUpdates.Idle(state))throw new InvalidOperationException("Сначала заверши игровой сеанс и проверь возврат настроек.");
     }
+    // The automatic check only reads release metadata. It must not hold the
+    // module update lock, open a dialog or supersede a manual selection.
+    private async Task<object> StartupUpdate()
+    {
+        if(startupCheck!=null||manualPreview||closingFromMenu||allowExit)return null;
+        startupCheck=Task.Run(()=>BoostUpdates.Check(AppDomain.CurrentDomain.BaseDirectory,systemFolder,Program.Version,null));
+        UpdatePlan plan;
+        try {plan=await startupCheck;}
+        catch(Exception) {return null;} // An explicit check still reports transport errors.
+        if(plan==null||manualPreview||IsDisposed||closingFromMenu||allowExit)return null;
+        updatePreview=plan;
+        return plan.Preview();
+    }
+
     private async Task<object> PreviewUpdate(bool local)
     {
         if(checkingUpdate||UpdateBusy())throw new InvalidOperationException("Дождись завершения текущего действия.");
+        manualPreview=true;
+        var inFlight=!local&&startupCheck!=null&&!startupCheck.IsCompleted?startupCheck:null;
         checkingUpdate=true;
         updatePreview=null;
         try
@@ -36,7 +54,7 @@ internal sealed partial class BoostWindow
                     file=dialog.FileName;
                 }
             }
-            updatePreview=await Task.Run(()=>BoostUpdates.Check(AppDomain.CurrentDomain.BaseDirectory,systemFolder,Program.Version,file));
+            updatePreview=await (inFlight??Task.Run(()=>BoostUpdates.Check(AppDomain.CurrentDomain.BaseDirectory,systemFolder,Program.Version,file)));
             if(updatePreview==null)return new{current=true};
             return updatePreview.Preview();
         }

@@ -96,6 +96,7 @@ function stageTune(index,target,restore=false,numberInput=null){
  else tuneDraft.set(key,{id:t.id,scope:t.scope,expected:t.value,revision:row.backup?.revision||'',target,restore});
  tuneFeedback='';tuneError='';
  if(!numberInput){render();return}
+ syncUpdateOffer();
  // Keep the actual field mounted. Replacing it on blur consumes the first
  // click on Apply, and doing so while typing moves the caret.
  const article=numberInput.closest('.tune-row'),template=document.createElement('template');
@@ -122,7 +123,7 @@ async function loadTuning(clear=false){
   if(!Array.isArray(snapshot?.rows))throw new Error('Не удалось прочитать параметры Windows.');
   tuning=snapshot;
  }catch(e){tuneError=e.message;tuning=null}
- finally{tuneBusy=false;if(isTunePage())render()}
+ finally{tuneBusy=false;if(isTunePage())render();else refreshUpdateControls()}
 }
 function tuneConflict(){
  return [...tuneDraft].some(([key,d])=>{const row=tuning?.rows.find(r=>slot(r.item)===key);return !row||staleTune(row,d)});
@@ -145,7 +146,7 @@ async function saveTuning(){
    await loadTuning();
    tuneError=[error,tuneError].filter(Boolean).join('\n');
   }
-  if(isTunePage())render();
+  if(isTunePage())render();else refreshUpdateControls();
  }
 }
 function tuneSummary(){

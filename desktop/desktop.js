@@ -71,7 +71,7 @@ window.playsinDesktop=(()=>{
  let scan=null,scanning=false,scanError='',scanAt=0,notice='',packInfo=null,loaded=false;
  let lastGame=saved('lastGame'),search='',modePending=false,packRevision=0;
  const enabled=p=>automatic.some(v=>v.toLowerCase()===p.toLowerCase());
- const updatesBlocked=()=>gameMode.unconfirmedReturn||!['off','missing'].includes(gameMode.phase);
+ const updatesBlocked=()=>gameMode.canStop||gameMode.unconfirmedReturn||!['off','missing'].includes(gameMode.phase);
  const menu=(n,text,primary=false)=>localBtn('menu-'+n,text,primary,!pack||installingBoost());
  const alert=t=>t?'<div role="alert" class="notice warn">'+icon('warn')+'<span>'+esc(t)+'</span></div>':'';
  const badge=(text,level='info')=>'<span class="badge '+level+'">'+esc(text)+'</span>';
@@ -246,7 +246,7 @@ window.playsinDesktop=(()=>{
   const before=gameMode;
   if(Array.isArray(value.skipNext))nextSkips=value.skipNext;
   activeSkips=Array.isArray(value.skipActive)?value.skipActive:[];
-  gameMode=value;footer();
+  gameMode=value;footer();syncUpdateOffer();
   if(value.moduleUpdate==='updated'&&before.moduleUpdate!=='updated'&&!moduleTouched&&moduleInfo&&!moduleBusy)getOptions(true);
   if(value.phase==='on'){matchKey='';lastMatch=null}
   if(value.phase==='recovery')observeFinished(value.sessionId,true);
@@ -322,6 +322,7 @@ window.playsinDesktop=(()=>{
   const conflict=conflicts().length>0;
   const emptyList=body.enabled&&d.close&&!(d.closePrograms??gameMode.options?.programs)?.length;
   if(!dirty&&ok&&!conflict&&!live.missing)drafts.delete(activePath);
+  syncUpdateOffer();
   const b=document.querySelector('[data-local="apply"]');
   if(b)b.disabled=!dirty||!ok||conflict||emptyList;
   const panel=document.getElementById('draft-review');
@@ -431,7 +432,10 @@ window.playsinDesktop=(()=>{
   if(id==='updates'||id==='tools-update')return updatesPage();
   return windowsScreen();
  }
- function refresh(){if(['home','pc','game','library','exit','mode','mode-options','updates','presets','history','rollback','selfcheck','after','checker','manual','memory','background','graphics','system','plan','result','tools-update'].includes(current))render()}
+ function refresh(){
+  if(['home','pc','game','library','exit','mode','mode-options','updates','presets','history','rollback','selfcheck','after','checker','manual','memory','background','graphics','system','plan','result','tools-update'].includes(current))render();
+  else syncUpdateOffer();
+ }
  function setLibrary(data,revision=packRevision){
   loaded=true;paths=data.paths;automatic=data.automatic;libraryError=data.warning||'';
   if(Array.isArray(data.skipNext))nextSkips=data.skipNext;
@@ -472,7 +476,7 @@ window.playsinDesktop=(()=>{
   }
  }
  async function readProfile(p){
-  busy=true;activePath=p;lastGame=p;remember('lastGame',p);live=null;status='';
+  busy=true;syncUpdateOffer();activePath=p;lastGame=p;remember('lastGame',p);live=null;status='';
   if(current!=='game')location.hash='game';else render();
   try{const data=await request('profile',{path:p});accept(data);status=data.warning||''}catch(e){status=e.message}
   finally{busy=false;refresh()}
@@ -540,6 +544,10 @@ window.playsinDesktop=(()=>{
   }
   const el=e.target.closest('[data-local],[data-entry],[data-filter]');if(!el||el.disabled)return;
   const action=el.dataset.local;
+  if(action==='accept-update'||action==='defer-update'){
+   if(startupOffer)await updateCommand(action==='accept-update'?'install-update':'cancel-update');
+   return;
+  }
   if(['check-update','choose-update','install-update','cancel-update','retry-module'].includes(action)){await updateCommand(action);return}
   if(action==='find-games'){await findGames();return}
   if(action==='cancel-find'||action==='dismiss-find'){await cancelFind();return}
@@ -577,7 +585,7 @@ window.playsinDesktop=(()=>{
   }
   if(['modeOn','modeOff','recover'].includes(action)){
    if(modePending)return;
-   el.disabled=true;modePending=true;modeError='';
+   el.disabled=true;modePending=true;modeError='';syncUpdateOffer();
    try{updateMode(await request(action))}catch(e){modeError=e.message}
    finally{modePending=false;footer();refresh()}
    return;
@@ -593,7 +601,7 @@ window.playsinDesktop=(()=>{
   if(action==='read'){await readProfile(activePath);return}
   if(action==='discard'){drafts.delete(activePath);status='';render();return}
   if(['pick','relocate','forget'].includes(action)||action?.startsWith('found-')||action?.startsWith('folder-')){
-   busy=true;libraryError='';
+   busy=true;libraryError='';syncUpdateOffer();
    try{
     const folder=action.startsWith('folder-'),added=folder||action.startsWith('found-');
     const path=added?(folder?found?.unrecognized:found?.items)?.[Number(action.split('-')[1])]?.path:activePath;
@@ -616,12 +624,13 @@ window.playsinDesktop=(()=>{
  });
  window.addEventListener('DOMContentLoaded',()=>{
   attachWindowControls();
+  checkAtStartup();
   request('gameMode').then(updateMode).catch(e=>updateMode({phase:'error',detail:e.message,options:null}));
   getHardware();loadLibrary();if(['history','rollback'].includes(current))loadLog();
  });
  return {
   screen(id){
-   if(installingBoost())return updatesPage();
+   if(installingBoost())return startupOffer?head('Обновляем Boost')+'<div role="status" class="running">Проверяем файлы и готовим перезапуск Boost…</div>':updatesPage();
    if(id==='home')return home();
    if(id==='pc')return pc();
    if(id==='library')return library();
@@ -635,6 +644,7 @@ window.playsinDesktop=(()=>{
   },
   afterRender(id){
    modeDeferred=false;
+   syncUpdateOffer();
    if(installingBoost()){footer();return}
    const arrived=lastScreen!==id;lastScreen=id;
    if(id==='game')updateApply();

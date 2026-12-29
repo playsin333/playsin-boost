@@ -32,13 +32,15 @@ function Confirm-DesktopRelease($Meta) {
 }
 
 function Read-DesktopRelease {
-    Assert-GameRepairIdle
     if ($LocalFile) {
+        Assert-GameRepairIdle
         $copy=Copy-LocalRelease
         $meta=Get-BoostPackage $copy
         Confirm-DesktopRelease $meta
         return @{Version=$meta.Version;Sha256=(Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash;ArchiveUrl='';Source=''}
     }
+    # Checking the manifest is read-only, even while a game is running.
+    # Installation always rechecks the session before downloading and staging.
     $source=Get-BoostUpdateSource
     if (!$source) {$source=$DefaultSource}
     $release=Get-OnlineBoostRelease $source $Directory

@@ -60,7 +60,7 @@ async function findGames(){
  findingGames=true;found=null;findText='';findError='';render();
  try{const data=await request('findGames');if(!stoppingSearch)found=data}
  catch(e){if(!stoppingSearch)findError=e.message}
- finally{findingGames=false;stoppingSearch=false;if(current==='library')render()}
+ finally{findingGames=false;stoppingSearch=false;if(current==='library')render();else refreshUpdateControls()}
 }
 async function cancelFind(){
  stoppingSearch=findingGames;found=null;findText='';findError='';

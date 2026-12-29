@@ -21,8 +21,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("playsin boost")]
 [assembly: AssemblyProduct("playsin boost")]
 [assembly: AssemblyDescription("Настройка профилей игр и управление игровым режимом BOOST")]
-[assembly: AssemblyVersion("3.4.2.0")]
-[assembly: AssemblyFileVersion("3.4.2.0")]
+[assembly: AssemblyVersion("3.4.3.0")]
+[assembly: AssemblyFileVersion("3.4.3.0")]
 
 internal static class Program
 {
@@ -295,6 +295,7 @@ internal sealed partial class BoostWindow : Form
                 case "cancelFind": CancelDiscovery(); result=true; break;
                 case "skipNext": result=await SetSkipNext(KnownGame(data),Flag(data,"enabled")); break;
                 case "repairMode": result=await RepairModule(); await RefreshTrayAsync(); break;
+                case "startupUpdate": result=await StartupUpdate(); break;
                 case "checkUpdate": result=await PreviewUpdate(false); break;
                 case "chooseUpdate": result=await PreviewUpdate(true); break;
                 case "installUpdate": await InstallUpdate(Str(data,"token")); result=true; break;

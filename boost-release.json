@@ -1,7 +1,7 @@
 {
   "Schema": 1,
   "Product": "PLAYSIN BOOST",
-  "Version": "3.4.2",
-  "ArchiveUrl": "https://raw.githubusercontent.com/playsin333/playsin-boost/main/releases/v3.4.2/PLAYSIN-BOOST-3.4.2.zip",
-  "Sha256": "5293d45e1f28dc479245b14f221c0af5d5cf57d27bbb63b73c310bed92bc8fc2"
+  "Version": "3.4.3",
+  "ArchiveUrl": "https://raw.githubusercontent.com/playsin333/playsin-boost/main/releases/v3.4.3/PLAYSIN-BOOST-3.4.3.zip",
+  "Sha256": "f99c1732e4246885b1081aeec7744389c72dce3f1e5dd7be039574d84903f1c5"
 }

@@ -54,7 +54,7 @@ function Old-Worker([string]$version) {
     function Get-SignBlock {return @()}
     return Get-NestedText 'Game' $GameBody $false
 }
-function Run-Sync([string]$from='3.4.1',[string]$expected='') {
+function Run-Sync([string]$from='3.4.2',[string]$expected='') {
     if (!$expected -and (Test-Path -LiteralPath $state)) {$expected=Fingerprint $state}
     Run-Worker $module @{ImageDirectory=$work;InstallRoot=$install;ExpectedState=$expected;ExpectedVersion=$from}
 }
@@ -115,7 +115,7 @@ function Wait-Key {throw 'No prompts allowed'}
     $stateHash=Fingerprint $state
     $registryHash=Fingerprint $reg
     Confirm-Auto ((Run-Sync) -eq 'missing' -and !(Test-Path -LiteralPath $game)) 'no creation of a missing worker'
-    foreach ($from in '3.0.18','3.1.0','3.2.0','3.3.0','3.4.0','3.4.1') {
+    foreach ($from in '3.0.18','3.1.0','3.2.0','3.3.0','3.4.0','3.4.1','3.4.2') {
         [IO.File]::Delete($taskMarker)
         $old=Old-Worker $from
         Put-File $game $old
@@ -129,7 +129,7 @@ function Wait-Key {throw 'No prompts allowed'}
         $time=[IO.File]::GetLastWriteTimeUtc($game)
         Confirm-Auto ((Run-Sync) -eq 'current' -and $time -eq [IO.File]::GetLastWriteTimeUtc($game)) "same version is a no-op $from"
     }
-    Put-File $game $old.Replace("3.4.1","3.4.99")
+    Put-File $game $old.Replace("3.4.2","3.4.99")
     $newer=Fingerprint $game
     Confirm-Auto ((Run-Sync) -eq 'current' -and (Fingerprint $game) -eq $newer) 'no downgrade'
     Put-File $game $old
@@ -139,7 +139,7 @@ function Wait-Key {throw 'No prompts allowed'}
     Expect-Failure {Run-Sync} 'unfinished setup'
     Put-File $state $stateText
     Expect-Failure {Run-Sync '3.3.0'} 'stale version after elevation'
-    Expect-Failure {Run-Sync '3.4.1' ('B'*64)} 'changed settings after elevation'
+    Expect-Failure {Run-Sync '3.4.2' ('B'*64)} 'changed settings after elevation'
     foreach ($name in 'game.json','game.json.pending','game.json.snapshot','game-off.flag','worker') {
         $path=Join-Path $install $name
         Put-File $path 'busy'
@@ -219,6 +219,10 @@ function Receive-BoostUpdateFile([string]$Url,[string]$Destination,[long]$Limit)
     Expect-Failure {Read-Update @{LocalFile=$archivePath;P3Version=$v}} 'not newer'
     $pending=Join-Path $install 'game.json.pending'
     Put-File $pending 'interrupted'
+    $background=Read-Update $transport
+    Confirm-Auto ($background.Version -eq $v -and $background.Sha256 -ieq $release.Sha256) 'read-only startup lookup during recovery'
+    Confirm-Auto (!(Test-Path -LiteralPath (Join-Path $temp 'update.zip')) -and [IO.File]::ReadAllText($pending) -ceq 'interrupted') 'no archive or recovery changes on startup'
+    Expect-Failure {Read-Update @{LocalFile=$archivePath}} 'local preview blocked during recovery'
     Expect-Failure {Read-Update $localInstall} 'session interrupted after offline preview'
     Expect-Failure {Read-Update $onlineInstall} 'session interrupted after online preview'
     [IO.File]::Delete($pending)

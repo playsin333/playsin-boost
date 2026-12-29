@@ -31,6 +31,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
      const {id,action}=m;calls.push(structuredClone(m));
      let result={library,gameMode:mode,modeSettings:settings,profile,tuneList:{rows,cpu},windowState:false,devices,
       system:{os:'Windows 11',display:'1920 × 1080',ram:'32 ГБ',drive:'C:',free:'123 ГБ',gpu:'NVIDIA GeForce',cpu:cpu.name}}[action];
+     if(action==='startupUpdate'){
+      window.offerUpdate=()=>receive({data:{id,result:{version:'3.4.99',source:'updates.example.org',token:'settings',local:false}}});
+      return;
+     }
      if(action==='saveModeSettings'){
       if(window.cancel)result=null;
       else{
@@ -80,6 +84,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const fpsField=page.getByLabel('Фоновый FPS NVIDIA',{exact:true});
   await fpsField.fill('');await fpsField.pressSequentially('30');
   assert(await fpsField.evaluate(el=>el===document.activeElement&&el.value==='30'));
+  await page.evaluate(()=>window.offerUpdate());
+  const install=page.locator('[data-local=accept-update]');
+  await install.waitFor();
+  assert(await install.isDisabled()&&await fpsField.evaluate(el=>el===document.activeElement&&el.value==='30'),'Windows drafts protected without stealing focus');
+  assert((await page.innerText('.release-offer')).includes('updates.example.org'),'custom source remains visible');
   await has('Применить · 3');
   await page.evaluate(()=>window.cancel=true);await local('apply-tuning');await has('Отменено.');
   await fpsField.fill('31');await fpsField.fill('30');await fpsField.press('Tab');
@@ -87,6 +96,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.evaluate(()=>{window.cancel=false;window.failed='nvBackground'});
   await local('apply-tuning');await has('Запись не подтверждена');await has('Применить · 1');
   await page.evaluate(()=>window.failed='');await local('apply-tuning');await has('Применено · 1 из 1');
+  await page.waitForSelector('[data-local=accept-update]:enabled');
+  assert(await install.isEnabled(),'saving all changes restores one-click update');
   await tab('saved');await has('Исходно');
   assert.equal(await page.locator('.tune-row').count(),3);
   await click('[data-reset-tune="10"]');await local('apply-tuning');
@@ -103,8 +114,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await shot('mode');
   const scroll=await page.locator('.programs').evaluate(el=>{el.scrollTop=el.scrollHeight;return el.scrollTop});
   await select('Zoom','close');
+  assert(await install.isDisabled(),'game module draft blocks restart');
   assert(scroll>0&&await page.locator('.programs').evaluate(el=>el.scrollTop)===scroll);
   await local('reset-options');
+  assert(await install.isEnabled(),'resetting game module draft unblocks restart');
+  await local('defer-update');
+  assert(!await page.locator('.release-offer').isVisible(),'Later works without leaving module settings');
   await page.locator('.programs').evaluate(el=>el.scrollTop=0);
   await page.evaluate(()=>{settings.downloadsSupported=false;settings.purgeSupported=false});
   await local('refresh-options');await has('Перед сохранением выключи');
